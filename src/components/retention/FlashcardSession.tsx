@@ -2300,11 +2300,13 @@ export function FlashcardSession() {
       {/* Automation Rule 3.5s Undoable Feedback Pill (v4.5 T8.3, shown in studying phase above stage) */}
       {studyPhase === 'studying' && automationToastBanner}
 
-      {/* Setup Phase: Unified White PageSheet with 32px Gestalt 4x Section Rhythm & 4-Tier Dynamic Width */}
+      {/* Setup Phase: Unified White PageSheet with Tightened Top Intake Control Flow (16-20px into Catalog Bar) */}
       {studyPhase === 'setup' && (
         <PageSheet maxWidthVariant="page" padding="standard">
-          {/* Group 1: Header + Contextual Banners + Inline Filter Controls (tight 8-16px intra-group rhythm) */}
-          <div className="space-y-4">
+          {/* Top Intake Control Flow: Header + Status Pill + Borderless Filter Bar -> Catalog Grid */}
+          <div data-testid="flashcard-setup-intake-flow" className="space-y-4">
+          {/* Group 1: Header + Contextual Banners + Inline Filter Controls (compact 10px rhythm) */}
+          <div className="space-y-2.5">
             {/* Setup Phase Header: Guide sits cleanly beside h1 (not mixed into action cluster) */}
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -2545,7 +2547,8 @@ export function FlashcardSession() {
             )}
 
             {/* In-Flow Dual-State Collapsible Filter Bar (C10 Carrier B · C12 flat canvas surface) */}
-            <FlashcardInlineFilterPanel
+            <div className="pt-0.5">
+              <FlashcardInlineFilterPanel
               open={filterBarOpen}
               onOpenChange={setFilterBarOpen}
               surface="flat"
@@ -2589,7 +2592,8 @@ export function FlashcardSession() {
               activeFilterChips={activeFilterChips}
               shortcutHint={shortcutBindings['toggle-filter-bar'] ? filterBarKeyLabel : undefined}
               onResetAll={resetAllFilters}
-            />
+              />
+            </div>
 
             {(suspendedCards.length > 0 ||
               buriedTodayCards.length > 0 ||
@@ -2752,7 +2756,7 @@ export function FlashcardSession() {
           )}
           </div>
 
-          {/* Group 2 (32px breathing rhythm from PageSheet space-y-8): Catalog Grid or In-Sheet Empty State */}
+          {/* Group 2 (Tightened 16-20px transition from borderless filter bar into Catalog Toolbar) */}
           {currentCard ? (
             <FlashcardCatalogGrid
               cards={queue}
@@ -2781,6 +2785,7 @@ export function FlashcardSession() {
           ) : (
             renderEmptyQueuePanel(true)
           )}
+          </div>
         </PageSheet>
       )}
 

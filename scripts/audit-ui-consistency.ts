@@ -459,6 +459,80 @@ export function auditUiConsistencyFromEntries(
         );
       }
     }
+
+    // Rule 21 (v4.8.9): Fixed-Memory Top-Right Graph HUD, Shared Flashcard Tag Semantics, Tab-Scoped PageInfoButton & Heatmap Scroll-Chaining
+    if (entry.relPath === 'src/components/study/GraphViewportShell.tsx') {
+      const collidingBottomRightMatch =
+        /\bbottom-3\b[^"'`\n]*\bright-3\b|\bright-3\b[^"'`\n]*\bbottom-3\b/.exec(code);
+      if (collidingBottomRightMatch) {
+        violations.push(
+          `${entry.relPath}:${lineNumberAt(code, collidingBottomRightMatch.index)} anchors floating toolbar at colliding bottom-3 right-3; keep permanently anchored at top-3 right-3 (v4.8.9 Rule 21 guard)`,
+        );
+      }
+      if (
+        !code.includes('data-graph-toolbar-anchor="top-right"') ||
+        !/\btop-3\b[^"'`\n]*\bright-3\b|\bright-3\b[^"'`\n]*\btop-3\b/.test(code)
+      ) {
+        violations.push(
+          `${entry.relPath} must anchor its floating zoom/guide toolbar at top-3 right-3 with data-graph-toolbar-anchor="top-right" (v4.8.9 Rule 21 guard)`,
+        );
+      }
+      if (
+        code.includes('GraphLockedNodeBar') &&
+        !code.includes('data-hud-placement="bottom-stable"')
+      ) {
+        violations.push(
+          `${entry.relPath} must keep GraphLockedNodeBar stably anchored at bottom with data-hud-placement="bottom-stable" (v4.8.9 Rule 21 guard)`,
+        );
+      }
+    }
+    if (
+      entry.relPath === 'src/components/retention/flashcards/FlashcardCatalogGrid.tsx' ||
+      entry.relPath === 'src/components/retention/flashcards/FlashcardMasonrySkimView.tsx'
+    ) {
+      const usesSharedTagSemantics =
+        code.includes('flashcard-tag-semantics') &&
+        code.includes('resolveFlashcardHealthBadgeMeta') &&
+        code.includes('resolveFlashcardTypeBadgeMeta');
+      if (!usesSharedTagSemantics) {
+        violations.push(
+          `${entry.relPath} must import and use src/lib/flashcard-tag-semantics.ts (resolveFlashcardHealthBadgeMeta + resolveFlashcardTypeBadgeMeta) to prevent tag/color drift (v4.8.9 Rule 21 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/ui/page-info-button.tsx') {
+      const hasTabScopedExport = /export\s+(?:interface|type)\s+TabScopedInfoGuide\b/.test(code);
+      const handlesTabProps = code.includes('tabGuides') && code.includes('activeTabKey');
+      if (!hasTabScopedExport || !handlesTabProps) {
+        violations.push(
+          `${entry.relPath} must export TabScopedInfoGuide and handle tabGuides + activeTabKey for multi-tab surfaces (v4.8.9 Rule 21 guard)`,
+        );
+      }
+    }
+    if (entry.relPath === 'src/components/charts/SvgCharts.tsx') {
+      const heatmapStart = code.indexOf('export function ActivityHeatmapSvg');
+      if (heatmapStart !== -1) {
+        const nextExportOffset = code.slice(heatmapStart + 34).search(/\nexport\s+(?:function|const|class)\s+/);
+        const heatmapSlice =
+          nextExportOffset === -1
+            ? code.slice(heatmapStart)
+            : code.slice(heatmapStart, heatmapStart + 34 + nextExportOffset);
+        const trappedScrollMatch =
+          /\boverflow-x-auto\b[^"'`\n]*\bsk-scroll-pane\b|\bsk-scroll-pane\b[^"'`\n]*\boverflow-x-auto\b/.exec(
+            heatmapSlice,
+          );
+        if (trappedScrollMatch) {
+          violations.push(
+            `${entry.relPath}:${lineNumberAt(code, heatmapStart + trappedScrollMatch.index)} uses overflow-x-auto with sk-scroll-pane in ActivityHeatmapSvg, trapping vertical wheel scroll chaining; use sk-scroll-x-pane (v4.8.9 Rule 21 guard)`,
+          );
+        }
+        if (!heatmapSlice.includes('sk-scroll-x-pane')) {
+          violations.push(
+            `${entry.relPath} ActivityHeatmapSvg must use sk-scroll-x-pane so vertical wheel scrolling chains cleanly back to the page (v4.8.9 Rule 21 guard)`,
+          );
+        }
+      }
+    }
   }
 
   // Rule 7: Verify all 8 core views/dialogs mount <PageInfoButton>

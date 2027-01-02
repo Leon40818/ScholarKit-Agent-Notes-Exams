@@ -27,8 +27,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { getShortcutHelpTabGuides } from '@/lib/tab-info-guides';
 import { cn } from '@/lib/utils';
 
 type ScopeTabId = 'all' | 'global' | 'module' | 'flashcards' | 'exam';
@@ -504,6 +506,7 @@ export function ShortcutHelpDialog() {
   };
 
   const toggleHelpKeyLabel = formatShortcutCombo(bindings['toggle-shortcut-help']);
+  const shortcutHelpTabGuides = useMemo(() => getShortcutHelpTabGuides(locale), [locale]);
 
   return (
     <>
@@ -528,10 +531,18 @@ export function ShortcutHelpDialog() {
         >
           {/* Header (C9 .sk-modal-header) */}
           <div className="sk-modal-header bg-surface-subtle/50">
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <Keyboard className="h-4 w-4 text-primary" strokeWidth={1.75} />
-              {t('shortcuts.title')}
-            </DialogTitle>
+            <div className="flex items-center gap-1.5">
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Keyboard className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                {t('shortcuts.title')}
+              </DialogTitle>
+              <PageInfoButton
+                data-testid="shortcut-help-info-btn"
+                title={t('shortcuts.title')}
+                tabGuides={shortcutHelpTabGuides}
+                activeTabKey={activeScopeTab}
+              />
+            </div>
             <DialogDescription className="mt-1 text-xs">
               {t('shortcuts.subtitle')}
             </DialogDescription>

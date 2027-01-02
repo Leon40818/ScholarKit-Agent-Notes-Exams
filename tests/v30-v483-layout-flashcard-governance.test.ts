@@ -237,7 +237,14 @@ test('V30-6: audit:ui Rules 11–12 and audit:feature-map Checks 7–8 catch C11
     [
       {
         relPath: 'src/components/retention/flashcards/FlashcardCatalogGrid.tsx',
-        content: 'export function FlashcardCatalogGrid({ onOpenSettings }: any) { return <button>复习设置</button>; }',
+        content: `
+          import { resolveFlashcardHealthBadgeMeta, resolveFlashcardTypeBadgeMeta } from '@/lib/flashcard-tag-semantics';
+          export function FlashcardCatalogGrid({ onOpenSettings }: any) {
+            void resolveFlashcardHealthBadgeMeta;
+            void resolveFlashcardTypeBadgeMeta;
+            return <button>复习设置</button>;
+          }
+        `,
       },
       {
         relPath: 'src/components/retention/flashcards/VerticalFeedStage.tsx',

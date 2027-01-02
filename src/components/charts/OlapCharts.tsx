@@ -635,7 +635,7 @@ function CrossMatrixTable({
           </button>
         </div>
       )}
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className="rounded-lg border border-border sk-scroll-x-pane">
       <table className="w-full border-collapse text-xs tabular-nums">
         <thead className="bg-surface-subtle/60 border-b border-border text-[10.5px] text-muted-foreground">
           <tr>
@@ -3029,7 +3029,7 @@ export function TypeTimingDrilldownChart({
         </p>
       )}
 
-      <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 sk-scroll-pane">
+      <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 sk-thin-scrollbar">
         {drilldown.items.map((item) => {
           const pctW = clampNum((item.activeSec / maxSec) * 100, 2, 100);
           const budgetPct = clampNum((item.budgetSec / maxSec) * 100, 2, 98);

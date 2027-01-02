@@ -1,18 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleDashed,
+  CircleDot,
   Edit3,
   EyeOff,
+  FileQuestion,
   Flag,
+  Layers,
   Lightbulb,
   MessageSquare,
   MoreHorizontal,
   PauseCircle,
+  PenLine,
+  RefreshCw,
   RotateCcw,
   Star,
   Tag,
@@ -25,11 +33,18 @@ import { useColorLegends } from '@/engine/study-context';
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { FLAG_META } from '@/lib/flags';
 import {
+  resolveFlashcardHealthBadgeMeta,
+  resolveFlashcardTypeBadgeMeta,
+  type FlashcardHealthIconKey,
+  type FlashcardTypeIconKey,
+} from '@/lib/flashcard-tag-semantics';
+import {
   normalizeFlashcardRailLayout,
   resolveRailTrackSplit,
   resolveVisibleRailBuckets,
   type FlashcardHorizontalRailStyle,
   type FlashcardRailActionId,
+  type FlashcardRailIconShape,
   type FlashcardRailLayoutConfig,
   type FlashcardVerticalRailStyle,
   type QuickNextRating,
@@ -38,6 +53,34 @@ import { Button } from '@/components/ui/button';
 import { RadialMasteryRing } from '@/components/ui/radial-mastery-ring';
 import { FlashcardCardFace } from './FlashcardCardFace';
 import { cn } from '@/lib/utils';
+
+const FEED_HEALTH_ICONS: Record<FlashcardHealthIconKey, typeof AlertTriangle> = {
+  'alert-triangle': AlertTriangle,
+  'circle-dot': CircleDot,
+  'check-circle-2': CheckCircle2,
+  'refresh-cw': RefreshCw,
+  'circle-dashed': CircleDashed,
+};
+
+const FEED_TYPE_ICONS: Record<FlashcardTypeIconKey, typeof BookOpen> = {
+  'book-open': BookOpen,
+  layers: Layers,
+  'file-question': FileQuestion,
+  'pen-line': PenLine,
+};
+
+const LEGACY_CARD_TYPE_BADGE_LABELS = new Set<string>([
+  'Personal Note',
+  '个人补充',
+  'Personal Cloze',
+  '个人挖空',
+  'Wrong Item',
+  '错题回炉',
+  'Cloze Recall',
+  '挖空回忆',
+  'Core Concept',
+  '核心概念',
+]);
 
 export interface VerticalFeedStageProps {
   card: StoredFsrsCard;
@@ -52,6 +95,7 @@ export interface VerticalFeedStageProps {
   quickNextRating: QuickNextRating;
   railLayout?: FlashcardRailLayoutConfig;
   conceptMasteryStatus?: MasteryStatus | null;
+  leechThreshold?: number;
   resolvedMnemonic?: string;
   annotations: readonly ConceptAnnotationRecord[];
   /** Unified 5-step backtrack count (0..5). */
@@ -138,6 +182,7 @@ export function VerticalFeedStage({
   quickNextRating,
   railLayout,
   conceptMasteryStatus,
+  leechThreshold = 4,
   resolvedMnemonic,
   annotations,
   undoAvailableCount,
@@ -554,6 +599,10 @@ export function VerticalFeedStage({
     (normalizedRailLayout.expandMode === 'split' ? 'circle-staggered' : 'circle-single');
   const horizontalStyle: FlashcardHorizontalRailStyle =
     normalizedRailLayout.horizontalStyle ?? 'rect-ribbon';
+  const railIconShape: FlashcardRailIconShape = normalizedRailLayout.iconShape ?? 'square';
+  const iconStripRadiusClass = railIconShape === 'circle' ? 'rounded-full' : 'rounded-lg';
+  const masteryIconStripRadiusClass =
+    railIconShape === 'circle' ? '[&>button]:!rounded-full' : '[&>button]:!rounded-lg';
   const activeRailStyle = isHorizontalDock ? horizontalStyle : verticalStyle;
   const expandMode = isHorizontalDock
     ? horizontalStyle === 'rect-double'
@@ -562,6 +611,99 @@ export function VerticalFeedStage({
     : verticalStyle === 'circle-double' || verticalStyle === 'circle-staggered'
       ? 'split'
       : 'single';
+
+  const cardHealthMeta = useMemo(
+    () =>
+      resolveFlashcardHealthBadgeMeta({
+        lapses: card.lapses,
+        reps: card.reps,
+        leechFlagged: card.leechFlagged,
+        leechThreshold,
+        masteryStatus: conceptMasteryStatus,
+        isEn,
+      }),
+    [card.lapses, card.reps, card.leechFlagged, leechThreshold, conceptMasteryStatus, isEn],
+  );
+  const cardTypeMeta = useMemo(
+    () => resolveFlashcardTypeBadgeMeta({ card, isEn }),
+    [card, isEn],
+  );
+
+  const renderNormalizedCardHeader = () => {
+    const HealthIcon = FEED_HEALTH_ICONS[cardHealthMeta.iconKey];
+    const TypeIcon = FEED_TYPE_ICONS[cardTypeMeta.iconKey];
+    const healthBadgeNode = (
+      <span
+        data-testid="feed-card-health-badge"
+        data-health-tier={cardHealthMeta.tier}
+        data-visual-tier={cardHealthMeta.visualTier}
+        title={cardHealthMeta.title}
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap tabular-nums',
+          cardHealthMeta.badgeClass,
+        )}
+      >
+        <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span>{cardHealthMeta.label}</span>
+      </span>
+    );
+    const typeBadgeNode = (
+      <span
+        data-testid="feed-card-type-badge"
+        data-card-type-taxonomy={cardTypeMeta.typeKey}
+        title={cardTypeMeta.title}
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap',
+          cardTypeMeta.badgeClass,
+        )}
+      >
+        <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span>{cardTypeMeta.label}</span>
+      </span>
+    );
+
+    if (React.isValidElement<{ children?: React.ReactNode }>(cardHeaderNode)) {
+      const importanceNodes: React.ReactNode[] = [];
+      const trailingNodes: React.ReactNode[] = [];
+      React.Children.toArray(cardHeaderNode.props.children).forEach((child) => {
+        if (React.isValidElement<Record<string, unknown>>(child)) {
+          if (child.props['data-testid'] === 'flashcard-importance-badge') {
+            importanceNodes.push(child);
+            return;
+          }
+          if (
+            typeof child.props.children === 'string' &&
+            LEGACY_CARD_TYPE_BADGE_LABELS.has(child.props.children.trim())
+          ) {
+            return;
+          }
+        }
+        trailingNodes.push(child);
+      });
+      return (
+        <div
+          data-testid="feed-card-header-bar"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {healthBadgeNode}
+          {importanceNodes}
+          {typeBadgeNode}
+          {trailingNodes}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        data-testid="feed-card-header-bar"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        {healthBadgeNode}
+        {typeBadgeNode}
+        {cardHeaderNode}
+      </div>
+    );
+  };
 
   const { pinned: pinnedIds, more: moreIds } = useMemo(
     () => resolveVisibleRailBuckets(normalizedRailLayout, availableIds),
@@ -788,6 +930,68 @@ export function VerticalFeedStage({
     );
   };
 
+  const renderVerticalIconStripAction = (id: FlashcardRailActionId) => {
+    if (id === 'mastery') {
+      if (!hasMasteryAction || !onChangeConceptMastery || !conceptMasteryStatus) return null;
+      return (
+        <span
+          key="mastery"
+          className={cn(
+            'inline-flex shrink-0 items-center [&>button]:h-9 [&>button]:w-9 [&>button]:px-0 [&>button]:gap-0 [&>button]:shadow-xs',
+            masteryIconStripRadiusClass,
+            conceptMasteryStatus === 'unassessed' &&
+              '[&>button[aria-expanded=false]]:border-border/80 [&>button[aria-expanded=false]]:bg-surface [&>button[aria-expanded=false]]:text-foreground [&>button[aria-expanded=false]]:hover:border-primary/45 [&>button[aria-expanded=false]]:hover:bg-surface-subtle',
+          )}
+        >
+          <RadialMasteryRing
+            variant="compact"
+            value={conceptMasteryStatus}
+            onSelect={onChangeConceptMastery}
+            isEn={isEn}
+            label=""
+            testId="feed-rail-mastery"
+          />
+        </span>
+      );
+    }
+    const item = actionCatalog[id];
+    if (!item) return null;
+    return (
+      <button
+        key={item.id}
+        ref={item.id === 'flag' ? flagAnchorRef : undefined}
+        type="button"
+        data-testid={item.testId}
+        title={item.title}
+        aria-label={item.title}
+        aria-pressed={item.active}
+        onClick={item.onClick}
+        className={cn(
+          'relative inline-flex h-9 w-9 shrink-0 items-center justify-center border shadow-xs transition-colors select-none cursor-pointer',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          iconStripRadiusClass,
+          item.danger
+            ? 'border-border/80 bg-surface text-sem-core hover:border-sem-core/45 hover:bg-sem-core-soft/40'
+            : item.active
+              ? (item.activeCircleClass ?? 'border-primary/45 bg-primary-soft/65 text-primary')
+              : 'border-border/80 bg-surface text-foreground hover:border-primary/45 hover:bg-surface-subtle',
+        )}
+      >
+        <span className="shrink-0">{item.icon}</span>
+        {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+          <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 font-mono text-[9px] font-semibold leading-none text-primary-foreground shadow-xs">
+            {item.badgeCount > 99 ? '99+' : item.badgeCount}
+          </span>
+        ) : item.active ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full bg-current opacity-85"
+          />
+        ) : null}
+      </button>
+    );
+  };
+
   const renderHorizontalRectAction = (id: FlashcardRailActionId) => {
     const isIconOnly = horizontalStyle === 'icon-strip';
     if (id === 'mastery') {
@@ -798,7 +1002,7 @@ export function VerticalFeedStage({
           className={cn(
             'inline-flex shrink-0 items-center [&>button]:h-8 [&>button]:shadow-xs',
             isIconOnly
-              ? '[&>button]:w-8 [&>button]:px-0 [&>button]:gap-0'
+              ? cn('[&>button]:w-8 [&>button]:px-0 [&>button]:gap-0', masteryIconStripRadiusClass)
               : '[&>button]:px-2.5 [&>button]:text-xs [&>button]:gap-1.5',
             conceptMasteryStatus === 'unassessed' &&
               '[&>button[aria-expanded=false]]:border-border/80 [&>button[aria-expanded=false]]:bg-surface [&>button[aria-expanded=false]]:text-foreground [&>button[aria-expanded=false]]:hover:border-primary/45 [&>button[aria-expanded=false]]:hover:bg-surface-subtle',
@@ -828,9 +1032,11 @@ export function VerticalFeedStage({
         aria-pressed={item.active}
         onClick={item.onClick}
         className={cn(
-          'relative inline-flex h-8 shrink-0 items-center justify-center rounded-lg border shadow-xs transition-colors select-none cursor-pointer',
+          'relative inline-flex h-8 shrink-0 items-center justify-center border shadow-xs transition-colors select-none cursor-pointer',
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          isIconOnly ? 'w-8 px-0' : 'gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap',
+          isIconOnly
+            ? cn('w-8 px-0', iconStripRadiusClass)
+            : 'gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap',
           item.danger
             ? 'border-border/80 bg-surface text-sem-core hover:border-sem-core/45 hover:bg-sem-core-soft/40'
             : item.active
@@ -906,9 +1112,17 @@ export function VerticalFeedStage({
     );
   };
 
-  const renderDesktopMoreButton = (variant: 'vertical-circle' | 'vertical-rect' | 'horizontal-rect') => {
-    const isIconOnly = variant === 'horizontal-rect' && horizontalStyle === 'icon-strip';
-    if (variant === 'vertical-rect' || variant === 'horizontal-rect') {
+  const renderDesktopMoreButton = (
+    variant: 'vertical-circle' | 'vertical-rect' | 'vertical-icon-strip' | 'horizontal-rect',
+  ) => {
+    const isIconOnly =
+      variant === 'vertical-icon-strip' ||
+      (variant === 'horizontal-rect' && horizontalStyle === 'icon-strip');
+    if (
+      variant === 'vertical-rect' ||
+      variant === 'vertical-icon-strip' ||
+      variant === 'horizontal-rect'
+    ) {
       return (
         <button
           type="button"
@@ -922,12 +1136,14 @@ export function VerticalFeedStage({
             onMoreOpenChange(true);
           }}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center rounded-lg border border-border/80 bg-surface text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/45 hover:bg-surface-subtle hover:text-foreground select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            variant === 'vertical-rect'
-              ? 'w-[88px] justify-start gap-1.5 px-2'
-              : isIconOnly
-                ? 'w-8 justify-center px-0'
-                : 'justify-center gap-1.5 px-2.5 whitespace-nowrap',
+            'inline-flex shrink-0 items-center border border-border/80 bg-surface text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/45 hover:bg-surface-subtle hover:text-foreground select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            variant === 'vertical-icon-strip'
+              ? cn('h-9 w-9 justify-center px-0', iconStripRadiusClass)
+              : variant === 'vertical-rect'
+                ? 'h-8 w-[88px] justify-start gap-1.5 rounded-lg px-2'
+                : isIconOnly
+                  ? cn('h-8 w-8 justify-center px-0', iconStripRadiusClass)
+                  : 'h-8 justify-center gap-1.5 rounded-lg px-2.5 whitespace-nowrap',
           )}
         >
           <MoreHorizontal className="h-4 w-4 shrink-0" strokeWidth={1.75} />
@@ -959,8 +1175,12 @@ export function VerticalFeedStage({
     );
   };
 
-  const renderDesktopCollapseButton = (variant: 'vertical-circle' | 'vertical-rect' | 'horizontal-rect') => {
-    const isIconOnly = variant === 'horizontal-rect' && horizontalStyle === 'icon-strip';
+  const renderDesktopCollapseButton = (
+    variant: 'vertical-circle' | 'vertical-rect' | 'vertical-icon-strip' | 'horizontal-rect',
+  ) => {
+    const isIconOnly =
+      variant === 'vertical-icon-strip' ||
+      (variant === 'horizontal-rect' && horizontalStyle === 'icon-strip');
     const CollapseIcon =
       !isHorizontalDock && trackSplit.isSplitActive
         ? isLeftDock
@@ -970,7 +1190,11 @@ export function VerticalFeedStage({
           ? ChevronLeft
           : ChevronUp;
 
-    if (variant === 'vertical-rect' || variant === 'horizontal-rect') {
+    if (
+      variant === 'vertical-rect' ||
+      variant === 'vertical-icon-strip' ||
+      variant === 'horizontal-rect'
+    ) {
       return (
         <button
           type="button"
@@ -984,12 +1208,14 @@ export function VerticalFeedStage({
             onMoreOpenChange(false);
           }}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center rounded-lg border border-border-strong bg-surface-subtle text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/45 hover:text-foreground select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            variant === 'vertical-rect'
-              ? 'w-[88px] justify-start gap-1.5 px-2'
-              : isIconOnly
-                ? 'w-8 justify-center px-0'
-                : 'justify-center gap-1 px-2.5 whitespace-nowrap',
+            'inline-flex shrink-0 items-center border border-border-strong bg-surface-subtle text-xs font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/45 hover:text-foreground select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            variant === 'vertical-icon-strip'
+              ? cn('h-9 w-9 justify-center px-0', iconStripRadiusClass)
+              : variant === 'vertical-rect'
+                ? 'h-8 w-[88px] justify-start gap-1.5 rounded-lg px-2'
+                : isIconOnly
+                  ? cn('h-8 w-8 justify-center px-0', iconStripRadiusClass)
+                  : 'h-8 justify-center gap-1 rounded-lg px-2.5 whitespace-nowrap',
           )}
         >
           <CollapseIcon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
@@ -1022,8 +1248,12 @@ export function VerticalFeedStage({
     );
   };
 
-  const renderDesktopUndoButton = (variant: 'vertical-circle' | 'vertical-rect' | 'horizontal-rect') => {
-    const isIconOnly = variant === 'horizontal-rect' && horizontalStyle === 'icon-strip';
+  const renderDesktopUndoButton = (
+    variant: 'vertical-circle' | 'vertical-rect' | 'vertical-icon-strip' | 'horizontal-rect',
+  ) => {
+    const isIconOnly =
+      variant === 'vertical-icon-strip' ||
+      (variant === 'horizontal-rect' && horizontalStyle === 'icon-strip');
     const undoTitle =
       visibleUndoSteps > 0
         ? isEn
@@ -1041,13 +1271,17 @@ export function VerticalFeedStage({
           ? 'Undo unavailable'
           : '暂无可撤回步骤';
 
-    if (variant === 'vertical-rect' || variant === 'horizontal-rect') {
+    if (
+      variant === 'vertical-rect' ||
+      variant === 'vertical-icon-strip' ||
+      variant === 'horizontal-rect'
+    ) {
       return (
         <div
           data-testid="feed-flow-pill"
           className={cn(
             'shrink-0 flex items-center justify-center',
-            variant === 'vertical-rect' && 'w-full pt-1',
+            (variant === 'vertical-rect' || variant === 'vertical-icon-strip') && 'w-full pt-1',
           )}
         >
           <button
@@ -1061,12 +1295,14 @@ export function VerticalFeedStage({
             title={undoTitle}
             aria-label={undoAriaLabel}
             className={cn(
-              'relative inline-flex h-8 shrink-0 items-center rounded-lg border text-xs font-medium shadow-xs transition-colors select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              variant === 'vertical-rect'
-                ? 'w-[88px] justify-start gap-1.5 px-2'
-                : isIconOnly
-                  ? 'w-8 justify-center px-0'
-                  : 'justify-center gap-1.5 px-2.5 whitespace-nowrap',
+              'relative inline-flex shrink-0 items-center border text-xs font-medium shadow-xs transition-colors select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              variant === 'vertical-icon-strip'
+                ? cn('h-9 w-9 justify-center px-0', iconStripRadiusClass)
+                : variant === 'vertical-rect'
+                  ? 'h-8 w-[88px] justify-start gap-1.5 rounded-lg px-2'
+                  : isIconOnly
+                    ? cn('h-8 w-8 justify-center px-0', iconStripRadiusClass)
+                    : 'h-8 justify-center gap-1.5 rounded-lg px-2.5 whitespace-nowrap',
               visibleUndoSteps > 0
                 ? 'border-border/80 bg-surface text-foreground hover:border-primary/45 hover:bg-surface-subtle hover:text-primary'
                 : 'border-border/70 bg-surface text-muted-foreground',
@@ -1134,28 +1370,42 @@ export function VerticalFeedStage({
     );
   };
 
-  // Desktop / Landscape Tablet (@container >= 840px): Vertical Rail (`right` or `left`, 4 hairline-free styles)
+  // Desktop / Landscape Tablet (@container >= 840px): Vertical Rail (`right` or `left`, 5 hairline-free styles)
   const isVerticalCompactRect = !isHorizontalDock && verticalStyle === 'compact-rect';
+  const isVerticalIconStrip = !isHorizontalDock && verticalStyle === 'icon-strip';
   const isVerticalStaggered =
     !isHorizontalDock && trackSplit.isSplitActive && verticalStyle === 'circle-staggered';
-  const verticalRailWidthClass = isVerticalCompactRect
-    ? 'w-[96px]'
-    : isVerticalStaggered
-      ? 'w-[100px]'
-      : trackSplit.isSplitActive
-        ? 'w-[104px]'
-        : 'w-14';
+  const verticalRailWidthClass = isVerticalIconStrip
+    ? 'w-11'
+    : isVerticalCompactRect
+      ? 'w-[96px]'
+      : isVerticalStaggered
+        ? 'w-[100px]'
+        : trackSplit.isSplitActive
+          ? 'w-[104px]'
+          : 'w-14';
 
   const renderVerticalDesktopRail = () => {
     const isSplit = trackSplit.isSplitActive;
-    const itemVariant = isVerticalCompactRect ? 'vertical-rect' : 'vertical-circle';
-    const renderItem = isVerticalCompactRect
-      ? renderVerticalRectAction
-      : renderVerticalCircleAction;
-    const colWidthClass = isVerticalCompactRect ? 'w-[88px]' : 'w-12';
-    const colGapClass = isVerticalCompactRect
-      ? 'gap-1.5'
-      : 'gap-2 [@media(max-height:780px)]:gap-1.5';
+    const itemVariant = isVerticalIconStrip
+      ? 'vertical-icon-strip'
+      : isVerticalCompactRect
+        ? 'vertical-rect'
+        : 'vertical-circle';
+    const renderItem = isVerticalIconStrip
+      ? renderVerticalIconStripAction
+      : isVerticalCompactRect
+        ? renderVerticalRectAction
+        : renderVerticalCircleAction;
+    const colWidthClass = isVerticalIconStrip
+      ? 'w-9'
+      : isVerticalCompactRect
+        ? 'w-[88px]'
+        : 'w-12';
+    const colGapClass =
+      isVerticalIconStrip || isVerticalCompactRect
+        ? 'gap-1.5'
+        : 'gap-2 [@media(max-height:780px)]:gap-1.5';
 
     const primaryColumn = (
       <div className={cn('flex shrink-0 flex-col items-center', colWidthClass, colGapClass)}>
@@ -1203,6 +1453,7 @@ export function VerticalFeedStage({
         data-dock-position={dockPosition}
         data-expand-mode={expandMode}
         data-rail-style={verticalStyle}
+        data-rail-icon-shape={railIconShape}
         data-split-active={isSplit ? 'true' : 'false'}
         aria-label={isEn ? 'Flashcard action rail' : '闪卡操作轨'}
         className={cn(
@@ -1246,6 +1497,7 @@ export function VerticalFeedStage({
         data-dock-position={dockPosition}
         data-expand-mode={expandMode}
         data-rail-style={horizontalStyle}
+        data-rail-icon-shape={railIconShape}
         data-split-active={isSplit ? 'true' : 'false'}
         aria-label={isEn ? 'Flashcard horizontal action rail' : '闪卡横向操作轨'}
         className={cn(
@@ -1320,6 +1572,7 @@ export function VerticalFeedStage({
       data-rail-dock={dockPosition}
       data-rail-expand={expandMode}
       data-rail-style={activeRailStyle}
+      data-rail-icon-shape={railIconShape}
       className="@container relative flex w-full flex-col gap-2.5 pb-6"
     >
       {/* Portaled Top Sticky Ribbon inside FlashcardSession unified sticky header (zero duplication) */}
@@ -1331,6 +1584,7 @@ export function VerticalFeedStage({
           data-testid="flashcard-desktop-action-rail"
           data-dock-position="top"
           data-rail-style={horizontalStyle}
+          data-rail-icon-shape={railIconShape}
           className="hidden @[840px]:block sticky top-[var(--sk-topbar-h,0px)] z-20 w-full border-b border-border/70 bg-background/92 py-1.5 backdrop-blur-md"
         >
           {renderHorizontalDesktopRail('top-sticky')}
@@ -1350,13 +1604,15 @@ export function VerticalFeedStage({
             aria-hidden="true"
             className={cn(
               'hidden shrink-0',
-              isVerticalCompactRect
-                ? '@[1060px]:block w-[96px]'
-                : isVerticalStaggered
-                  ? '@[1080px]:block w-[100px]'
-                  : trackSplit.isSplitActive
-                    ? '@[1100px]:block w-[104px]'
-                    : '@[1000px]:block w-14',
+              isVerticalIconStrip
+                ? '@[980px]:block w-11'
+                : isVerticalCompactRect
+                  ? '@[1060px]:block w-[96px]'
+                  : isVerticalStaggered
+                    ? '@[1080px]:block w-[100px]'
+                    : trackSplit.isSplitActive
+                      ? '@[1100px]:block w-[104px]'
+                      : '@[1000px]:block w-14',
             )}
           />
         )}
@@ -1375,9 +1631,9 @@ export function VerticalFeedStage({
             }}
             className="relative flex min-h-[380px] flex-col rounded-2xl border border-border-strong/80 bg-surface shadow-sm"
           >
-            {/* Card Header */}
+            {/* Card Header (Synced with shared 5-tier flashcard-tag-semantics) */}
             <div className="shrink-0 rounded-t-2xl border-b border-border/70 bg-surface-subtle/45 px-4 py-2.5">
-              {cardHeaderNode}
+              {renderNormalizedCardHeader()}
             </div>
 
             {extraOverlayNode}

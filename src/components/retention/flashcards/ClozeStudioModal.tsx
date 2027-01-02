@@ -82,8 +82,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { FilterCheckbox, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
+import { getClozeStudioTabGuides } from '@/lib/tab-info-guides';
 import { cn } from '@/lib/utils';
 import { FlashcardCardFace } from './FlashcardCardFace';
 
@@ -309,6 +311,7 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
     }
     return isEn ? 'Create Personal Cloze Card' : '新建个人挖空闪卡';
   }, [editingCard, isEditingSystemCard, isEn, seed?.mode]);
+  const clozeStudioTabGuides = useMemo(() => getClozeStudioTabGuides(locale), [locale]);
 
   const resolvedConceptId = seed?.conceptId || editingCard?.conceptId || undefined;
   const linkedConceptRecord = resolvedConceptId
@@ -1265,13 +1268,19 @@ export function ClozeStudioModal(props: ClozeStudioModalProps) {
               <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary-soft/60 text-primary">
                 <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />
               </span>
-              <div className="min-w-0">
+              <div className="min-w-0 flex items-center gap-1.5">
                 <DialogTitle
                   data-testid="cloze-studio-modal-title"
                   className="truncate text-sm sm:text-base font-semibold"
                 >
                   {modalTitle}
                 </DialogTitle>
+                <PageInfoButton
+                  data-testid="cloze-studio-info-btn"
+                  title={modalTitle}
+                  tabGuides={clozeStudioTabGuides}
+                  activeTabKey={activeEditorTab}
+                />
                 <DialogDescription className="sr-only">{modalTitle}</DialogDescription>
               </div>
             </div>

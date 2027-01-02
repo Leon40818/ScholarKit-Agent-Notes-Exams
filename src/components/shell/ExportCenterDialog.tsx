@@ -95,8 +95,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { FilterCheckbox } from '@/components/ui/filter-checkbox';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { FilterSection } from '@/components/ui/unified-filter-popover';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { getExportCenterTabGuides } from '@/lib/tab-info-guides';
 import { cn } from '@/lib/utils';
 
 export type ExportCenterDialogTab = ExportCenterTab | 'local_mount';
@@ -1058,6 +1060,8 @@ export function ExportCenterDialog({
     />
   );
 
+  const exportCenterTabGuides = useMemo(() => getExportCenterTabGuides(locale), [locale]);
+
   return (
     <Dialog open={exportCenterOpen} onOpenChange={(open) => !open && closeExportCenter()}>
       <DialogContent
@@ -1067,10 +1071,18 @@ export function ExportCenterDialog({
       >
         {/* Header + 3-Tab Switcher (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/50 pb-0">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Database className="h-4 w-4 text-primary" />
-            {t('export.title')}
-          </DialogTitle>
+          <div className="flex items-center gap-1.5">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Database className="h-4 w-4 text-primary" />
+              {t('export.title')}
+            </DialogTitle>
+            <PageInfoButton
+              data-testid="export-center-info-btn"
+              title={t('export.title')}
+              tabGuides={exportCenterTabGuides}
+              activeTabKey={activeTab}
+            />
+          </div>
           <DialogDescription className="mt-1 text-xs">
             {t('export.subtitle')}
           </DialogDescription>

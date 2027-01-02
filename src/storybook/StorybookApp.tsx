@@ -7,14 +7,20 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  CircleDashed,
+  CircleDot,
   Clock,
   Columns2,
   Eye,
+  FileQuestion,
   Flag,
   Globe,
+  Info,
   Layers,
   LayoutTemplate,
+  Map as MapIcon,
   Maximize2,
+  Minus,
   Monitor,
   Moon,
   Palette,
@@ -22,7 +28,10 @@ import {
   PanelLeft,
   PanelRight,
   PanelTop,
+  PenLine,
   Play,
+  Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Smartphone,
@@ -90,10 +99,21 @@ import {
   type ThemePresetId,
 } from '@/lib/appearance';
 import { computeWeightedMasonryProfile } from '@/lib/flashcard-preview';
+import {
+  formatFlashcardFooterTelemetry,
+  resolveFlashcardHealthBadgeMeta,
+  resolveFlashcardTypeBadgeMeta,
+} from '@/lib/flashcard-tag-semantics';
+import { computeGraphHudAvoidance } from '@/lib/graph-hud-avoidance';
+import {
+  getAppearanceTabGuides,
+  type AppearanceGuideTabKey,
+} from '@/lib/tab-info-guides';
 import type {
   FlashcardHorizontalRailStyle,
   FlashcardRailDockPosition,
   FlashcardRailExpandMode,
+  FlashcardRailIconShape,
   FlashcardVerticalRailStyle,
 } from '@/lib/fsrs-session';
 import { FLAG_META } from '@/lib/flags';
@@ -433,6 +453,12 @@ export function StorybookApp() {
   const [demoV488HorizStyle, setDemoV488HorizStyle] = useState<FlashcardHorizontalRailStyle>('rect-ribbon');
   const [demoModalSize, setDemoModalSize] = useState<Exclude<ModalSize, 'fullscreen'>>('wide');
   const [demoModalPreviewOpen, setDemoModalPreviewOpen] = useState<boolean>(false);
+  // v4.8.9 Showcase interactive states
+  const [demoV489MasonryCol, setDemoV489MasonryCol] = useState<number>(0);
+  const [demoV489RailAxis, setDemoV489RailAxis] = useState<'vertical' | 'horizontal'>('vertical');
+  const [demoV489IconShape, setDemoV489IconShape] = useState<FlashcardRailIconShape>('square');
+  const [demoV489InfoTab, setDemoV489InfoTab] = useState<AppearanceGuideTabKey>('theme');
+  const [demoV489GraphProbe, setDemoV489GraphProbe] = useState<'clear' | 'bottom-right' | 'top-right'>('bottom-right');
   const demoFocusClockRef = useRef<StudyFocusClock | null>(null);
   if (!demoFocusClockRef.current) {
     demoFocusClockRef.current = new StudyFocusClock({
@@ -492,7 +518,7 @@ export function StorybookApp() {
                   ScholarKit Storybook
                 </h1>
                 <Badge size="compact" variant="primary">
-                  v4.8.8 · Native Vite 8
+                  v4.8.9 · Native Vite 8
                 </Badge>
               </div>
               <p className="text-[11px] text-muted-foreground">
@@ -2196,6 +2222,437 @@ export function StorybookApp() {
                     </div>
                   </DialogContent>
                 </Dialog>
+              </section>
+
+              {/* v4.8.9 Showcase: 5-Tier Top-Left Flashcard Tags, Learner-First Masonry, Square/Circle Minimal Icons, Tab-Scoped PageInfoButton & Top-Right Graph HUD */}
+              <section
+                data-testid="storybook-v489-showcase"
+                className="rounded-xl border border-border bg-surface p-5 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      {isEn
+                        ? 'v4.8.9 Visual Hierarchy & Ergonomics Showcase: 5-Tier Tags, Learner-First Weights, Minimal Icon Shapes, Tab-Scoped Info & Fixed Graph HUD'
+                        : 'v4.8.9 五阶信息层级与交互展台：闪卡左上 5 阶标签、学习者优先权重、方/圆极简图标、页签感知说明与右上图谱 HUD'}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {isEn
+                        ? 'Live primitives backed by flashcard-tag-semantics.ts, computeWeightedMasonryProfile (v4.8.9), FlashcardRailIconShape, TabScopedInfoGuide & computeGraphHudAvoidance.'
+                        : '直连 flashcard-tag-semantics.ts、4 层学习者优先瀑布流、纵横方/圆极简图标、页签感知 PageInfoButton 与固定记忆图谱避让引擎。'}
+                    </p>
+                  </div>
+                  <Badge size="compact" variant="primary">v4.8.9 · V15–V16</Badge>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* (a) 5-Tier Top-Left Flashcard Tags + 4-Color Types */}
+                  {(() => {
+                    const healthSamples = [
+                      resolveFlashcardHealthBadgeMeta({ lapses: 4, reps: 9, leechThreshold: 4, masteryLevel: 2, isEn }),
+                      resolveFlashcardHealthBadgeMeta({ lapses: 1, reps: 3, masteryLevel: 2, isEn }),
+                      resolveFlashcardHealthBadgeMeta({ lapses: 0, reps: 6, masteryLevel: 5, isEn }),
+                      resolveFlashcardHealthBadgeMeta({ lapses: 0, reps: 2, masteryLevel: 3, isEn }),
+                      resolveFlashcardHealthBadgeMeta({ lapses: 0, reps: 0, masteryLevel: 0, isEn }),
+                    ];
+                    const typeSamples = [
+                      resolveFlashcardTypeBadgeMeta({
+                        card: { id: 'sb-c', cardType: 'concept', sourceOrigin: 'system' },
+                        isEn,
+                      }),
+                      resolveFlashcardTypeBadgeMeta({
+                        card: { id: 'sb-cl', cardType: 'cloze', sourceOrigin: 'system' },
+                        isEn,
+                      }),
+                      resolveFlashcardTypeBadgeMeta({
+                        card: { id: 'sb-q', cardType: 'question', sourceOrigin: 'system' },
+                        isEn,
+                      }),
+                      resolveFlashcardTypeBadgeMeta({
+                        card: { id: 'sb-p', cardType: 'cloze', sourceOrigin: 'custom_cloze' },
+                        isEn,
+                      }),
+                    ];
+                    const healthIconMap = {
+                      'alert-triangle': AlertTriangle,
+                      'circle-dot': CircleDot,
+                      'check-circle-2': CheckCircle2,
+                      'refresh-cw': RefreshCw,
+                      'circle-dashed': CircleDashed,
+                    } as const;
+                    const typeIconMap = {
+                      'book-open': BookOpen,
+                      layers: Layers,
+                      'file-question': FileQuestion,
+                      'pen-line': PenLine,
+                    } as const;
+                    const demoFooter = formatFlashcardFooterTelemetry({
+                      reps: 7,
+                      lapses: 4,
+                      isLeech: true,
+                      dueLabel: isEn ? 'Due now' : '今日到期',
+                      isEn,
+                    });
+
+                    return (
+                      <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {isEn
+                              ? '(a) 5-Tier Top-Left Health Tags & 4-Color Card Types'
+                              : '(a) 左上 5 阶健康态标签与 4 色非灰类型语义'}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            L1 &gt; L2 &gt; L3 &gt; L4
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5" data-testid="storybook-v489-health-badges">
+                          {healthSamples.map((meta) => {
+                            const Icon = healthIconMap[meta.iconKey];
+                            return (
+                              <span
+                                key={meta.tier}
+                                title={meta.title}
+                                className={cn(
+                                  'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none tabular-nums',
+                                  meta.badgeClass,
+                                )}
+                              >
+                                <Icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                <span>{meta.label}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5" data-testid="storybook-v489-type-badges">
+                          {typeSamples.map((meta) => {
+                            const Icon = typeIconMap[meta.iconKey];
+                            return (
+                              <span
+                                key={meta.typeKey}
+                                title={meta.title}
+                                className={cn(
+                                  'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none',
+                                  meta.badgeClass,
+                                )}
+                              >
+                                <Icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                <span>{meta.label}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <div className="rounded-lg border border-border/75 bg-background p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none',
+                                  healthSamples[0].badgeClass,
+                                )}
+                              >
+                                <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
+                                <span>{healthSamples[0].label}</span>
+                              </span>
+                              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-border bg-surface-subtle px-1.5 font-mono text-[10px] font-bold">
+                                C
+                              </span>
+                              <span
+                                className={cn(
+                                  'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none',
+                                  typeSamples[1].badgeClass,
+                                )}
+                              >
+                                <Layers className="h-3 w-3" strokeWidth={1.75} />
+                                <span>{typeSamples[1].label}</span>
+                              </span>
+                            </div>
+                            <Star className="h-3.5 w-3.5 text-sem-warn" strokeWidth={1.75} />
+                          </div>
+                          <div className="border-t border-border/60 pt-1.5 flex items-center justify-between text-[10.5px] text-muted-foreground font-mono">
+                            <span>{demoFooter}</span>
+                            <span className="text-foreground/75">{isEn ? 'Borderless L4' : '无框 L4 遥测'}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* (b) Learner-First Masonry Weight Comparison (C-leech vs S-mastered) */}
+                  {(() => {
+                    const cLeech = computeWeightedMasonryProfile({
+                      cardId: 'sb-v489-c-leech',
+                      colIdx: demoV489MasonryCol,
+                      importanceTier: 'C',
+                      lapses: 4,
+                      leechThreshold: 4,
+                      masteryLevel: 2,
+                      contentLength: 240,
+                    });
+                    const sMastered = computeWeightedMasonryProfile({
+                      cardId: 'sb-v489-s-mastered',
+                      colIdx: demoV489MasonryCol,
+                      importanceTier: 'S',
+                      lapses: 0,
+                      leechThreshold: 4,
+                      masteryLevel: 5,
+                      contentLength: 240,
+                    });
+
+                    return (
+                      <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {isEn
+                              ? '(b) Learner-First Masonry: C-Leech vs S-Mastered'
+                              : '(b) 学习者优先瀑布流：C 级易忘 vs S 级已掌握'}
+                          </span>
+                          <SegmentedControl<string>
+                            size="xs"
+                            ariaLabel={isEn ? 'Masonry column' : '瀑布流列索引'}
+                            value={String(demoV489MasonryCol)}
+                            onChange={(v) => setDemoV489MasonryCol(Number(v))}
+                            items={['0', '1', '2', '3', '4'].map((c) => ({
+                              id: c,
+                              label: `C${Number(c) + 1}`,
+                            }))}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5" data-testid="storybook-v489-weight-compare">
+                          {[
+                            {
+                              title: isEn ? 'C-Tier · Leech(4) · L2' : 'C 级 · 易忘×4 · L2 薄弱',
+                              profile: cLeech,
+                              highlight: true,
+                            },
+                            {
+                              title: isEn ? 'S-Tier · Mastered(L5) · 0' : 'S 级 · 已掌握 L5 · 0 遗忘',
+                              profile: sMastered,
+                              highlight: false,
+                            },
+                          ].map((row) => (
+                            <div
+                              key={row.title}
+                              className={cn(
+                                'rounded-lg border border-border bg-background p-2.5 flex flex-col justify-between space-y-1.5',
+                                row.profile.accentRingClass,
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold text-foreground truncate">
+                                  {row.title}
+                                </span>
+                                <Badge
+                                  size="compact"
+                                  variant={row.highlight ? 'core' : 'neutral'}
+                                  className="font-mono"
+                                >
+                                  {row.profile.weightTier}
+                                </Badge>
+                              </div>
+                              <div className="flex items-baseline gap-1.5 tabular-nums">
+                                <span className="text-2xl font-black text-foreground">
+                                  {row.profile.weightScore}
+                                </span>
+                                <span className="text-[10px] font-mono text-muted-foreground">
+                                  /100 · {row.profile.weightBreakdown.primaryDriver}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10px] text-muted-foreground space-y-0.5 tabular-nums">
+                                <div>
+                                  frag:{row.profile.weightBreakdown.personalFragility} · roi:
+                                  {row.profile.weightBreakdown.effectiveImportance} · jit:
+                                  {row.profile.weightBreakdown.jitter}
+                                </div>
+                                <div>
+                                  back≤{row.profile.backMaxHeightRem}rem · min≥
+                                  {row.profile.frontOnlyMinHeightRem}rem
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* (c) Vertical / Horizontal Square vs. Circle Minimal Icons */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {isEn
+                          ? '(c) Minimal Icon-Strip: Square vs. Circle'
+                          : '(c) 纵横极简纯图标轨：方形 vs 圆形'}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SegmentedControl<'vertical' | 'horizontal'>
+                          size="xs"
+                          ariaLabel={isEn ? 'Rail orientation' : '操作栏方向'}
+                          value={demoV489RailAxis}
+                          onChange={setDemoV489RailAxis}
+                          items={[
+                            { id: 'vertical', label: isEn ? 'Vertical' : '纵向' },
+                            { id: 'horizontal', label: isEn ? 'Horizontal' : '横向' },
+                          ]}
+                        />
+                        <SegmentedControl<FlashcardRailIconShape>
+                          size="xs"
+                          ariaLabel={isEn ? 'Minimal icon shape' : '极简图标形状'}
+                          value={demoV489IconShape}
+                          onChange={setDemoV489IconShape}
+                          items={[
+                            { id: 'square', label: isEn ? 'Square' : '方形极简' },
+                            { id: 'circle', label: isEn ? 'Circle' : '圆形极简' },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      data-testid="storybook-v489-minimal-rail-preview"
+                      data-rail-icon-shape={demoV489IconShape}
+                      className={cn(
+                        'rounded-lg border border-border/75 bg-background p-3 flex items-center justify-center gap-3',
+                        demoV489RailAxis === 'horizontal' ? 'flex-col' : 'flex-row',
+                      )}
+                    >
+                      <div className="flex-1 min-w-[140px] rounded-lg border border-border bg-surface p-3 text-center">
+                        <div className="text-[11px] font-semibold text-foreground">
+                          {isEn ? 'Flashcard Hero Stage' : '沉浸闪卡主视口'}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                          icon-strip · {demoV489RailAxis} · {demoV489IconShape}
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          'flex items-center gap-1.5',
+                          demoV489RailAxis === 'vertical' ? 'flex-col' : 'flex-row',
+                        )}
+                      >
+                        {[Flag, Star, BookOpen, Sparkles, RotateCcw].map((Icon, idx) => (
+                          <span
+                            key={idx}
+                            className={cn(
+                              'inline-flex items-center justify-center border border-border bg-surface text-foreground shadow-2xs transition-all',
+                              demoV489RailAxis === 'vertical' ? 'h-8 w-8' : 'h-7 w-7',
+                              demoV489IconShape === 'circle' ? 'rounded-full' : 'rounded-lg',
+                            )}
+                          >
+                            <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* (d) Tab-Scoped PageInfoButton Interactive Live Preview */}
+                  <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground">
+                          {isEn
+                            ? '(d) Tab-Scoped PageInfoButton Live Preview'
+                            : '(d) 页签感知 PageInfoButton 实时联动预览'}
+                        </span>
+                        <PageInfoButton
+                          data-testid="storybook-v489-tab-info-btn"
+                          title={isEn ? 'Appearance Settings' : '外观设置'}
+                          tabGuides={getAppearanceTabGuides(locale)}
+                          activeTabKey={demoV489InfoTab}
+                        />
+                      </div>
+                      <Badge size="compact" variant="neutral" className="font-mono">
+                        tab: {demoV489InfoTab}
+                      </Badge>
+                    </div>
+                    <UnderlineTabs<AppearanceGuideTabKey>
+                      ariaLabel={isEn ? 'Preview tab guides' : '预览页签说明'}
+                      value={demoV489InfoTab}
+                      onChange={setDemoV489InfoTab}
+                      items={[
+                        { id: 'theme', label: isEn ? 'Theme' : '配色主题' },
+                        { id: 'annotations', label: isEn ? 'Annotations' : '标注与色标' },
+                        { id: 'typography', label: isEn ? 'Typography' : '排版与宽度' },
+                        { id: 'language', label: isEn ? 'Language' : '界面语言' },
+                      ]}
+                    />
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      {getAppearanceTabGuides(locale)[demoV489InfoTab].what}
+                    </p>
+                  </div>
+                </div>
+
+                {/* (e) Top-Right Fixed-Memory Graph HUD Layout & Safe-Pan Geometry */}
+                {(() => {
+                  const probeCoords =
+                    demoV489GraphProbe === 'clear'
+                      ? { x: 520, y: 310 }
+                      : demoV489GraphProbe === 'bottom-right'
+                        ? { x: 1060, y: 580 }
+                        : { x: 1020, y: 42 };
+                  const avoidance = computeGraphHudAvoidance({
+                    nodeScreenX: probeCoords.x,
+                    nodeScreenY: probeCoords.y,
+                    viewportWidth: 1200,
+                    viewportHeight: 720,
+                    showMinimap: true,
+                  });
+
+                  return (
+                    <div className="rounded-xl border border-border/75 bg-surface p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">
+                          {isEn
+                            ? '(e) Fixed-Memory Top-Right Graph HUD & Safe-Pan Geometry'
+                            : '(e) 固定记忆右上角图谱 HUD 布局与安全让位平移'}
+                        </span>
+                        <SegmentedControl<'clear' | 'bottom-right' | 'top-right'>
+                          size="xs"
+                          ariaLabel={isEn ? 'Graph node click probe' : '图谱点击节点位置模拟'}
+                          value={demoV489GraphProbe}
+                          onChange={setDemoV489GraphProbe}
+                          items={[
+                            { id: 'clear', label: isEn ? 'Center (Clear)' : '中央无遮挡' },
+                            { id: 'bottom-right', label: isEn ? 'Bottom-Right' : '右下小地图区' },
+                            { id: 'top-right', label: isEn ? 'Top-Right' : '右上工具栏区' },
+                          ]}
+                        />
+                      </div>
+                      <div
+                        data-testid="storybook-v489-graph-hud-preview"
+                        className="relative h-40 rounded-lg border border-border bg-background overflow-hidden"
+                      >
+                        {/* Permanent Top-Right Zoom / Guide Toolbar */}
+                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 rounded-md border border-border-strong bg-surface/95 px-1.5 py-1 text-[10px] shadow-xs">
+                          <Info className="h-3 w-3 text-primary" strokeWidth={1.75} />
+                          <Minus className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+                          <span className="font-mono font-medium">100%</span>
+                          <Plus className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+                          <Eye className="h-3 w-3 text-muted-foreground" strokeWidth={1.75} />
+                        </div>
+                        {/* Center readout */}
+                        <div className="absolute top-3 left-3 space-y-1 text-[10.5px]">
+                          <div className="font-medium text-foreground">
+                            {isEn ? 'Zero HUD overlap · Zoom unchanged' : '三角永久分席 · 永不改缩放'}
+                          </div>
+                          <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                            panDelta: ({avoidance.panDeltaX}px, {avoidance.panDeltaY}px) · zones:{' '}
+                            {avoidance.clearedZones.length > 0 ? avoidance.clearedZones.join(', ') : 'none'}
+                          </div>
+                        </div>
+                        {/* Permanent Bottom-Stable Inspector Bar */}
+                        <div className="absolute bottom-2.5 left-3 lg:left-1/2 lg:-translate-x-1/2 rounded-md border border-primary/35 bg-surface/95 px-2.5 py-1 text-[10px] font-medium text-foreground shadow-xs">
+                          GraphLockedNodeBar · bottom-stable
+                        </div>
+                        {/* Permanent Flush Bottom-Right Minimap */}
+                        <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-md border border-border bg-surface/95 px-2 py-1 text-[10px] text-muted-foreground shadow-xs">
+                          <MapIcon className="h-3 w-3" strokeWidth={1.75} />
+                          <span>Minimap · bottom-3 right-3</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
             </div>
           )}

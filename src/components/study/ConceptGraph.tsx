@@ -24,6 +24,7 @@ import {
   type BubbleSizeMetric,
 } from '@/components/study/SemanticBubbleGraph';
 import {
+  GraphGuideContent,
   GraphLockedNodeBar,
   GraphViewportShell,
   useNonPassiveWheel,
@@ -31,6 +32,7 @@ import {
 import { formatStudyColorTooltip } from '@/lib/annotation-colors';
 import { computeSubsetLayers } from '@/lib/concept-topology';
 import { FLAG_META } from '@/lib/flags';
+import { computeGraphHudAvoidance } from '@/lib/graph-hud-avoidance';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import {
   MASTERY_LEVELS,
@@ -174,6 +176,8 @@ export function ConceptGraph() {
 
   // Viewport transform state: world (wx, wy) -> screen (wx * scale + tx, wy * scale + ty)
   const [transform, setTransform] = useState({ tx: 24, ty: 24, scale: 1 });
+  const [autoPanActive, setAutoPanActive] = useState(false);
+  const autoPanTimerRef = useRef<number | null>(null);
   const [viewportSize, setViewportSize] = useState({ w: 1024, h: 580 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStateRef = useRef<{
@@ -399,6 +403,86 @@ export function ConceptGraph() {
     resetToReadable();
   }, [worldW, worldH, moduleFilter, isolateNeighborhood]);
 
+  const cancelAutoPanTransition = useCallback(() => {
+    if (autoPanTimerRef.current !== null) {
+      window.clearTimeout(autoPanTimerRef.current);
+      autoPanTimerRef.current = null;
+    }
+    setAutoPanActive(false);
+  }, []);
+
+  const triggerAutoPanTransition = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    if (autoPanTimerRef.current !== null) {
+      window.clearTimeout(autoPanTimerRef.current);
+    }
+    setAutoPanActive(true);
+    autoPanTimerRef.current = window.setTimeout(() => {
+      setAutoPanActive(false);
+      autoPanTimerRef.current = null;
+    }, 180);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoPanTimerRef.current !== null) {
+        window.clearTimeout(autoPanTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Gentle Safe-Viewport Auto-Pan: nudges locked nodes clear of fixed HUDs without changing zoom scale
+  const nudgeNodeIntoClearViewport = useCallback(
+    (node: { x: number; y: number }) => {
+      const el = canvasRef.current;
+      const vw = el ? el.clientWidth : viewportSize.w;
+      const vh = el ? el.clientHeight : viewportSize.h;
+      const barEl = el?.querySelector('[data-testid="dag-locked-action-bar"]');
+      const measuredBarHeight = barEl
+        ? Math.ceil(barEl.getBoundingClientRect().height) + 16
+        : undefined;
+      setTransform((prev) => {
+        const nodeScreenX = node.x * prev.scale + prev.tx;
+        const nodeScreenY = node.y * prev.scale + prev.ty;
+        const nodeBottomExtent = Math.ceil((NODE_H / 2) * prev.scale);
+        const { panDeltaX, panDeltaY } = computeGraphHudAvoidance({
+          nodeScreenX,
+          nodeScreenY,
+          viewportWidth: vw,
+          viewportHeight: vh,
+          showMinimap,
+          bottomInspectorHeight: measuredBarHeight,
+          nodeBottomExtent,
+        });
+        if (panDeltaX === 0 && panDeltaY === 0) return prev;
+        triggerAutoPanTransition();
+        return {
+          ...prev,
+          tx: prev.tx + panDeltaX,
+          ty: prev.ty + panDeltaY,
+        };
+      });
+    },
+    [viewportSize.w, viewportSize.h, showMinimap, triggerAutoPanTransition],
+  );
+
+  // Re-verify safe-pan clearance after GraphLockedNodeBar mounts with its exact rendered height (idempotent)
+  useEffect(() => {
+    if (!lockedId || isolateNeighborhood) return;
+    const node = nodes.find((n) => n.id === lockedId);
+    if (!node) return;
+    const raf = window.requestAnimationFrame(() => {
+      nudgeNodeIntoClearViewport(node);
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedId, isolateNeighborhood, showMinimap]);
+
   // Center & zoom smoothly on a specific node
   const focusNode = useCallback(
     (nodeId: string, targetScale = 1.05) => {
@@ -408,13 +492,23 @@ export function ConceptGraph() {
       const vw = el.clientWidth;
       const vh = el.clientHeight;
       const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, targetScale));
+      const baseTx = vw / 2 - target.x * scale;
+      const baseTy = vh / 2 - target.y * scale;
+      const { panDeltaX, panDeltaY } = computeGraphHudAvoidance({
+        nodeScreenX: target.x * scale + baseTx,
+        nodeScreenY: target.y * scale + baseTy,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        showMinimap,
+      });
+      triggerAutoPanTransition();
       setTransform({
-        tx: vw / 2 - target.x * scale,
-        ty: vh / 2 - target.y * scale,
+        tx: baseTx + panDeltaX,
+        ty: baseTy + panDeltaY,
         scale,
       });
     },
-    [nodes],
+    [nodes, showMinimap, triggerAutoPanTransition],
   );
 
   // Zoom around a viewport point (defaults to canvas center)
@@ -440,6 +534,7 @@ export function ConceptGraph() {
   const handleNonPassiveWheel = useCallback(
     (e: WheelEvent) => {
       e.preventDefault();
+      cancelAutoPanTransition();
       const shouldZoom = wheelMode === 'zoom' ? !e.shiftKey : e.ctrlKey || e.metaKey;
       if (shouldZoom) {
         const zoomFactor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
@@ -454,7 +549,7 @@ export function ConceptGraph() {
         }));
       }
     },
-    [wheelMode, zoomAt],
+    [wheelMode, zoomAt, cancelAutoPanTransition],
   );
   useNonPassiveWheel(canvasRef, handleNonPassiveWheel);
 
@@ -635,6 +730,7 @@ export function ConceptGraph() {
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('[data-graph-hud="true"]')) return;
+    cancelAutoPanTransition();
     dragStateRef.current = {
       active: true,
       pointerId: e.pointerId,
@@ -678,6 +774,7 @@ export function ConceptGraph() {
   const panFromMinimapEvent = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = minimapRef.current;
     if (!svg) return;
+    cancelAutoPanTransition();
     const rect = svg.getBoundingClientRect();
     const rx = (e.clientX - rect.left) / rect.width;
     const ry = (e.clientY - rect.top) / rect.height;
@@ -881,81 +978,97 @@ export function ConceptGraph() {
         onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
         showMinimap={showMinimap}
         onShowMinimap={() => setShowMinimap(true)}
+        infoViewKey="dag"
+        infoViewLabel={locale === 'en' ? 'Learning Path' : '学习先后路径'}
         infoTitle={
           locale === 'en'
-            ? 'Learning Path Map · Legend & Controls'
-            : '知识先后路径图 · 图例与操作说明'
+            ? 'Learning Path Map · Guide'
+            : '学习先后路径 · 使用指南'
         }
         infoContent={
-          locale === 'en' ? (
-            <>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">1. Reading Direction & Columns</h3>
-                <p>
-                  Arrows always point from <strong>prerequisite foundations → advanced follow-ups</strong>{' '}
-                  (left to right across L1, L2, L3…). Locking a node highlights its upstream prerequisites in
-                  blue and downstream follow-ups in green.
-                </p>
-              </section>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">2. Mastery Color Strip & Badges</h3>
-                <p>
-                  The colored bar on the left edge of each card reflects your 1–5 mastery rating (red/orange =
-                  weak, amber = fair, cyan/green = mastered, gray = unassessed). Dashed borders indicate
-                  cross-chapter prerequisite context.
-                </p>
-              </section>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">3. Neighborhood Only & Controls</h3>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    <strong>Click a node</strong> to lock its upstream/downstream chain, then click{' '}
-                    <strong>Neighborhood only</strong> in the bottom bar to isolate just that path (clicking blank canvas never exits isolation so panning/dragging never misfires — use <strong>Show Full Graph</strong> in the bottom bar or press Esc).
-                  </li>
-                  <li>
-                    <strong>Desktop</strong>: drag blank canvas to pan, scroll wheel to zoom, double-click a
-                    node (or click <strong>Preview Card</strong>) to inspect details. Press{' '}
-                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> to clear
-                    selection first, or press again to exit fullscreen.
-                  </li>
-                  <li>
-                    <strong>Tablet / Mobile</strong>: pinch with two fingers to zoom, drag with one finger to
-                    pan, tap a node and use <strong>Preview Card</strong> in the bottom bar.
-                  </li>
-                </ul>
-              </section>
-            </>
-          ) : (
-            <>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">1. 箭头方向与层级含义</h3>
-                <p>
-                  连线箭头始终由 <strong>先修基础 → 进阶延伸</strong>（从左到右按 L1、L2、L3… 排列）。选中某个知识点后，蓝色连线表示需要先学会的「上游基础」，绿色连线表示学会它之后能解锁的「下游延伸」。
-                </p>
-              </section>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">2. 卡片左侧色条与标记</h3>
-                <p>
-                  每张节点左侧的色条代表你当前的 1–5 分掌握度（红/橙偏薄弱、琥珀一般、蓝绿熟练、灰色未自评）。虚线边框表示来自其他章节的跨章前置基础。
-                </p>
-              </section>
-              <section className="space-y-1.5">
-                <h3 className="font-semibold text-foreground">3. 仅看上下游与全端操作指南</h3>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>
-                    <strong>单击节点锁定</strong>：点击底部操作栏的<strong>「仅看上下游」</strong>可屏蔽无关节点，专注梳理这条学习路径；仅看上下游模式下点击空白处不会自动回退全图（防止拖拽误触），需点击底部<strong>「恢复全图」</strong>或按{' '}
-                    <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd> 退出（全屏时首次按 Esc 仅解除锁定，不会误退全屏）。
-                  </li>
-                  <li>
-                    <strong>电脑端</strong>：拖拽空白处平移，滚轮缩放，双击节点或点底部<strong>「预览知识卡」</strong>展开详情。
-                  </li>
-                  <li>
-                    <strong>平板 / 手机端</strong>：双指捏合缩放、单指拖拽平移；轻点节点后直接点底部锁定栏的<strong>「预览知识卡」</strong>查看正文，无需双击。
-                  </li>
-                </ul>
-              </section>
-            </>
-          )
+          <GraphGuideContent
+            guide={
+              locale === 'en'
+                ? {
+                    tabKey: 'dag',
+                    tabLabel: 'Learning Path',
+                    what: 'Lays out course concepts left-to-right across prerequisite layers (L1 Foundations → L2/L3 Advanced) overlaid with your live 1–5 mastery ratings.',
+                    outcome:
+                      'Trace every upstream foundation you need before tackling a difficult concept, see which downstream topics it unlocks, and build a clear step-by-step gap-closing order.',
+                    how: [
+                      'Click any concept card to lock it: blue arrows highlight upstream prerequisites to learn first, while green arrows highlight downstream concepts it unlocks.',
+                      'Click Neighborhood only in the bottom bar to isolate just that dependency chain (click Show Full Graph or press Esc to return).',
+                      'Double-click a card or click Preview Card to read notes, click Go to Module to jump straight to the chapter, or click Ask AI to walk through the causal chain.',
+                      'Use the top-right toolbar to zoom, switch wheel mode, reset 100%, fit view, or go fullscreen; click or drag the bottom-right minimap to pan quickly.',
+                    ],
+                    details: [
+                      {
+                        heading: 'Visual Legend',
+                        items: [
+                          {
+                            label: 'Arrow direction (L1 → L2 → L3)',
+                            description:
+                              'Always points from prerequisite foundations to advanced follow-ups.',
+                          },
+                          {
+                            label: 'Left color strip (1–5 mastery)',
+                            description:
+                              'Red/orange = unfamiliar or weak, amber = moderate, cyan/green = proficient or mastered, gray = unassessed.',
+                          },
+                          {
+                            label: 'Dashed border',
+                            description:
+                              'Indicates a cross-chapter prerequisite brought in for dependency context.',
+                          },
+                        ],
+                      },
+                    ],
+                    tips: [
+                      'Desktop: drag blank canvas to pan, scroll to zoom; in Neighborhood only mode, blank canvas clicks stay no-op so dragging never exits accidentally. Press Esc once to clear selection, twice to exit fullscreen.',
+                      'Tablet / Mobile: pinch with two fingers to zoom, drag with one finger to pan, tap a node and press Preview Card in the bottom bar.',
+                    ],
+                  }
+                : {
+                    tabKey: 'dag',
+                    tabLabel: '学习先后路径',
+                    what: '按从左到右的层级列（L1 基础先修 → L2/L3 进阶延伸）展示课程概念的先修依赖脉络，并实时叠加你的 1–5 分掌握度状态。',
+                    outcome:
+                      '快速查清某个卡壳知识点的全部上游前置基础与下游解锁延伸，制定由浅入深、不跳步的精准补漏顺序。',
+                    how: [
+                      '单击任意概念卡片锁定它：蓝色连线标出需要先打牢的「上游先修」，绿色连线标出学会后可解锁的「下游延伸」。',
+                      '点击底部固定操作栏的「仅看上下游」屏蔽无关节点，专注梳理这条学习路径（点「恢复全图」或按 Esc 退出）。',
+                      '双击卡片或点底部「预览知识卡」速览正文，点「前往本章」直达笔记原位，或点「AI 关联提问」让 AI 串讲上下游因果链。',
+                      '右上角工具栏随时缩放、切换滚轮缩放/平移、100%、全览与全屏；点击或拖动右下角缩略图快速跳转全局区域。',
+                    ],
+                    details: [
+                      {
+                        heading: '图例与卡片标记',
+                        items: [
+                          {
+                            label: '连线方向与层级列（L1 → L2 → L3）',
+                            description:
+                              '箭头始终由先修基础指向进阶延伸；左侧为地基概念，右侧为高阶综合考点。',
+                          },
+                          {
+                            label: '卡片左侧色条（1–5 掌握度）',
+                            description:
+                              '红/橙表示生疏或较弱、琥珀表示一般、蓝/绿表示较熟或精通、灰色表示尚未自评。',
+                          },
+                          {
+                            label: '虚线边框',
+                            description:
+                              '表示筛选单章时自动补全的跨章节前置基础概念，帮助你理解上下文依赖。',
+                          },
+                        ],
+                      },
+                    ],
+                    tips: [
+                      '电脑端：拖拽空白平移、滚轮缩放；仅看上下游模式下点空白不会误退，全屏时首次按 Esc 仅解除锁定，再按一次才退出全屏。',
+                      '平板 / 手机端：双指捏合缩放、单指拖拽平移；轻点节点后直接点底部「预览知识卡」查看正文，无需双击。',
+                    ],
+                  }
+            }
+          />
         }
       >
 
@@ -1002,6 +1115,9 @@ export function ConceptGraph() {
             transformOrigin: '0 0',
             width: worldW,
             height: worldH,
+            transition: autoPanActive
+              ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
           }}
           className="pointer-events-none"
         >
@@ -1183,15 +1299,17 @@ export function ConceptGraph() {
                       dragStateRef.current.moved = false;
                       return;
                     }
-                    setLockedId((prev) => {
-                      if (prev === n.id) {
-                        // In neighborhood isolation, keep center locked so we never leak lockedId=null && isolateNeighborhood=true
-                        if (isolateNeighborhood) return prev;
-                        setIsolateNeighborhood(false);
-                        return null;
-                      }
-                      return n.id;
-                    });
+                    if (lockedId === n.id) {
+                      // In neighborhood isolation, keep center locked so we never leak lockedId=null && isolateNeighborhood=true
+                      if (isolateNeighborhood) return;
+                      setLockedId(null);
+                      setIsolateNeighborhood(false);
+                      return;
+                    }
+                    setLockedId(n.id);
+                    if (!isolateNeighborhood) {
+                      nudgeNodeIntoClearViewport(n);
+                    }
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -1311,22 +1429,26 @@ export function ConceptGraph() {
           </div>
         )}
 
-        {/* Bottom-Right Interactive Minimap (unified placement above bottom-right HUD, matches Bubble Graph) */}
+        {/* Bottom-Right Interactive Minimap (Seated flush in bottom-right corner now that zoom toolbar lives at top-right) */}
         {showMinimap && nodes.length > 0 && (
           <div
             data-testid="dag-minimap"
             data-graph-hud="true"
-            className={cn(
-              'absolute bottom-14 right-3 z-20 flex-col rounded-lg border border-border-strong bg-surface/92 p-2 shadow-lg backdrop-blur-sm',
-              lockedNode ? 'hidden lg:flex' : 'hidden sm:flex',
-            )}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="hidden sm:flex absolute bottom-3 right-3 z-10 flex-col overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
           >
-            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1 font-medium">
+            <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
+              <span
+                className="inline-flex items-center gap-1 font-medium"
+                title={
+                  locale === 'en'
+                    ? 'Overview minimap (click / drag to pan)'
+                    : '全局缩略图（点击或拖动快速定位）'
+                }
+              >
                 <MapIcon className="h-3 w-3" strokeWidth={1.75} />
-                {locale === 'en'
-                  ? 'Overview minimap (click / drag to pan)'
-                  : '全局缩略图（点击/拖动定位）'}
+                {locale === 'en' ? 'Minimap' : '缩略图'}
               </span>
               <button
                 type="button"
@@ -1339,8 +1461,8 @@ export function ConceptGraph() {
             </div>
             <svg
               ref={minimapRef}
-              width={192}
-              height={110}
+              width={168}
+              height={104}
               viewBox={`0 0 ${worldW} ${worldH}`}
               preserveAspectRatio="xMidYMid meet"
               onPointerDown={(e) => {
@@ -1360,7 +1482,7 @@ export function ConceptGraph() {
                   (e.currentTarget as Element).releasePointerCapture(e.pointerId);
                 }
               }}
-              className="rounded border border-border bg-background/90 cursor-crosshair"
+              className="block bg-surface-subtle/40 cursor-crosshair"
             >
               {nodes.map((n) => (
                 <rect
@@ -1394,6 +1516,8 @@ export function ConceptGraph() {
         {lockedNode && (
           <GraphLockedNodeBar
             testId="dag-locked-action-bar"
+            minimapVisible={showMinimap}
+            narrowCanvas={viewportSize.w < 960}
             title={pickText(
               { en: lockedNode.titleEn, zh: lockedNode.titleZh },
               lockedNode.titleEn,

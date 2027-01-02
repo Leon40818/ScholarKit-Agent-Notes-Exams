@@ -3,9 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   BookOpen,
+  Compass,
   Eye,
   Focus,
   Info,
+  Keyboard,
+  ListChecks,
   Map as MapIcon,
   Maximize2,
   Minimize2,
@@ -14,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Target,
   X,
 } from 'lucide-react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -42,6 +46,128 @@ export function useNonPassiveWheel(
   }, [ref, handler]);
 }
 
+export interface GraphGuideDetailSection {
+  heading: string;
+  items: readonly { label?: string; description: string }[];
+}
+
+export interface GraphGuideStructuredContent {
+  /** Current graph tab / view label shown in the modal badge & trigger tooltip. */
+  tabLabel: string;
+  /** Stable view key for diagnostics & tests (e.g. 'dag' | 'cluster'). */
+  tabKey?: string;
+  /** 1. 能做什么 (What this graph view does). */
+  what: string;
+  /** 2. 达到什么效果 (Concrete learning outcome). */
+  outcome: string;
+  /** 3. 怎么做 (Actionable numbered workflow steps). */
+  how: readonly string[];
+  /** Optional scannable metric / legend reference cards. */
+  details?: readonly GraphGuideDetailSection[];
+  /** Optional keyboard shortcuts or touch interaction tips. */
+  tips?: readonly string[];
+}
+
+/**
+ * Shared 3-part What / Outcome / How structured guide body for GraphViewportShell modals.
+ */
+export function GraphGuideContent({
+  guide,
+}: {
+  guide: GraphGuideStructuredContent;
+}) {
+  const { locale } = useI18n();
+  const isEn = locale === 'en';
+
+  return (
+    <div
+      data-testid="graph-structured-guide"
+      data-active-info-tab={guide.tabKey}
+      className="space-y-4"
+    >
+      {/* 1. What (能做什么) */}
+      <section className="space-y-1.5" data-guide-section="what">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+          <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{isEn ? 'What it does' : '能做什么'}</span>
+        </div>
+        <p className="text-foreground/90">{guide.what}</p>
+      </section>
+
+      {/* 2. Outcome (达到什么效果) */}
+      <section
+        className="border-t border-border/75 pt-3.5 space-y-1.5"
+        data-guide-section="outcome"
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-sem-ok">
+          <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{isEn ? 'What outcome you get' : '达到什么效果'}</span>
+        </div>
+        <p className="text-foreground/90">{guide.outcome}</p>
+      </section>
+
+      {/* 3. How (怎么做) */}
+      <section
+        className="border-t border-border/75 pt-3.5 space-y-2"
+        data-guide-section="how"
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+          <ListChecks className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span>{isEn ? 'How to use it' : '怎么做'}</span>
+        </div>
+        <ol className="space-y-1.5 pl-4 list-decimal text-foreground/88">
+          {guide.how.map((step, idx) => (
+            <li key={idx}>{step}</li>
+          ))}
+        </ol>
+      </section>
+
+      {/* Optional Legend & Metric Reference */}
+      {guide.details && guide.details.length > 0 && (
+        <section className="border-t border-border/75 pt-3.5 space-y-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{isEn ? 'Legend & Metric Reference' : '图例与指标速查'}</span>
+          </div>
+          {guide.details.map((sec, sIdx) => (
+            <div key={sIdx} className="space-y-1.5">
+              <h3 className="font-semibold text-foreground">{sec.heading}</h3>
+              <ul className="list-disc pl-4 space-y-1 text-foreground/85">
+                {sec.items.map((item, iIdx) => (
+                  <li key={iIdx}>
+                    {item.label ? (
+                      <>
+                        <strong>{item.label}</strong>
+                        {isEn ? ': ' : '：'}
+                      </>
+                    ) : null}
+                    {item.description}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Optional Shortcuts & Touch Tips */}
+      {guide.tips && guide.tips.length > 0 && (
+        <section className="border-t border-border/75 pt-3.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <Keyboard className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{isEn ? 'Controls & Touch Tips' : '全端操作与快捷键提示'}</span>
+          </div>
+          <ul className="space-y-1 pl-4 list-disc text-muted-foreground">
+            {guide.tips.map((tip, idx) => (
+              <li key={idx}>{tip}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export interface GraphLockedNodeBarProps {
   title: string;
   badgeText?: string;
@@ -58,11 +184,16 @@ export interface GraphLockedNodeBarProps {
   askAiLabelZh?: string;
   askAiLabelEn?: string;
   onClear: () => void;
+  /** Whether the bottom-right minimap is currently expanded so width reserves clean non-overlapping margin. */
+  minimapVisible?: boolean;
+  /** When true (e.g. canvas width < 960px with right ranking sidebar open), anchor bottom-left instead of narrow centered column to prevent vertical multi-line stacking. */
+  narrowCanvas?: boolean;
   testId?: string;
 }
 
 /**
  * Unified 4-action floating bottom inspector bar shared by DAG & Semantic Bubble graphs (C8).
+ * Permanently anchored at the bottom (`data-hud-placement="bottom-stable"`) for 100% spatial memory.
  */
 export function GraphLockedNodeBar({
   title,
@@ -80,6 +211,8 @@ export function GraphLockedNodeBar({
   askAiLabelZh,
   askAiLabelEn,
   onClear,
+  minimapVisible = true,
+  narrowCanvas = false,
   testId,
 }: GraphLockedNodeBarProps) {
   const { locale } = useI18n();
@@ -88,27 +221,38 @@ export function GraphLockedNodeBar({
   return (
     <div
       data-graph-hud="true"
+      data-hud-placement="bottom-stable"
       data-testid={testId}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute bottom-14 sm:bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] sm:max-w-[92%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs"
+      className={cn(
+        'absolute bottom-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-surface/96 px-3 py-2 sm:px-3.5 shadow-xl backdrop-blur-md text-xs',
+        minimapVisible
+          ? narrowCanvas
+            ? 'left-3 max-w-[calc(100%-13.75rem)] max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:max-w-[calc(100%-1.5rem)]'
+            : 'left-3 max-w-[calc(100%-13.75rem)] max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:max-w-[calc(100%-1.5rem)] lg:left-1/2 lg:-translate-x-1/2 lg:max-w-[min(46rem,calc(100%-26rem))]'
+          : 'left-1/2 -translate-x-1/2 max-w-[min(48rem,calc(100%-1.5rem))]',
+      )}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="font-semibold text-foreground">{title}</span>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="max-w-full truncate font-semibold text-foreground" title={title}>
+          {title}
+        </span>
         {badgeText && (
           <Badge variant={badgeVariant} className="shrink-0 tabular-nums">
             {badgeText}
           </Badge>
         )}
         {metaText && (
-          <span className="text-[11px] text-muted-foreground tabular-nums">{metaText}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{metaText}</span>
         )}
         {subChips && subChips.length > 0 && (
-          <div className="hidden md:flex flex-wrap items-center gap-1">
+          <div className="hidden md:flex min-w-0 max-w-full flex-wrap items-center gap-1">
             {subChips.map((chip, idx) => (
               <span
                 key={`${chip}-${idx}`}
-                className="rounded border border-border bg-surface-subtle px-1.5 py-0.2 text-[10.5px] text-foreground/85"
+                title={chip}
+                className="max-w-[18rem] truncate rounded border border-border bg-surface-subtle px-1.5 py-0.2 text-[10.5px] text-foreground/85"
               >
                 {chip}
               </span>
@@ -188,6 +332,9 @@ export interface GraphViewportShellProps {
   showMinimap: boolean;
   onShowMinimap: () => void;
   infoTitle?: string;
+  infoViewKey?: string;
+  infoViewLabel?: string;
+  infoGuide?: GraphGuideStructuredContent;
   infoContent?: React.ReactNode;
   toolbar?: React.ReactNode;
   sidebar?: React.ReactNode;
@@ -200,7 +347,7 @@ export interface GraphViewportShellProps {
  * Shared Graph Viewport Shell enforcing 100% parity between Prerequisite DAG and Semantic Bubble Network:
  * - Drawer-aware fullscreen (`sk-drawer-aware-fixed-top`)
  * - Global `Escape` key exits fullscreen cleanly
- * - Consistent bottom-right zoom/fit/100%/minimap/wheel-mode/info/fullscreen HUD
+ * - Consistent top-right zoom/fit/100%/minimap/wheel-mode/info/fullscreen HUD (`top-3 right-3`) clearing the bottom edge
  */
 export function GraphViewportShell({
   isFullscreen,
@@ -219,6 +366,9 @@ export function GraphViewportShell({
   showMinimap,
   onShowMinimap,
   infoTitle,
+  infoViewKey,
+  infoViewLabel,
+  infoGuide,
   infoContent,
   toolbar,
   sidebar,
@@ -229,6 +379,9 @@ export function GraphViewportShell({
   const { locale } = useI18n();
   const isEn = locale === 'en';
   const [infoOpen, setInfoOpen] = useState(false);
+  const hasInfoGuide = Boolean(infoGuide || infoContent);
+  const activeInfoTabKey = infoGuide?.tabKey ?? infoViewKey;
+  const activeInfoTabLabel = infoGuide?.tabLabel ?? infoViewLabel;
 
   // Escape closes info modal first before fullscreen exit
   useEffect(() => {
@@ -304,14 +457,15 @@ export function GraphViewportShell({
           >
             {children}
 
-            {/* Unified Bottom-Right Floating Zoom & View Controls HUD */}
+            {/* Unified Top-Right Floating Zoom & View Controls HUD (Fixed-Memory Layout — clears entire bottom edge) */}
             <div
               data-graph-hud="true"
+              data-graph-toolbar-anchor="top-right"
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
+              className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-surface/94 p-1 shadow-lg backdrop-blur-sm"
             >
-              {infoContent && (
+              {hasInfoGuide && (
                 <>
                   <Button
                     type="button"
@@ -320,7 +474,15 @@ export function GraphViewportShell({
                     data-testid="graph-info-btn"
                     aria-expanded={infoOpen}
                     onClick={() => setInfoOpen((v) => !v)}
-                    title={isEn ? 'Graph legend, metrics & controls' : '图例、指标口径与操作说明'}
+                    title={
+                      activeInfoTabLabel
+                        ? isEn
+                          ? `Guide for current view: ${activeInfoTabLabel}`
+                          : `当前视图说明：${activeInfoTabLabel}`
+                        : isEn
+                          ? 'Graph legend, metrics & controls'
+                          : '图例、指标口径与操作说明'
+                    }
                     className="h-7 px-2 text-[11px]"
                   >
                     <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -463,7 +625,7 @@ export function GraphViewportShell({
 
       {/* Unified Graph Legend & Controls Info Dialog */}
       {infoOpen &&
-        infoContent &&
+        hasInfoGuide &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -486,6 +648,7 @@ export function GraphViewportShell({
                 aria-modal="true"
                 aria-label={infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}
                 data-testid="graph-info-dialog"
+                data-active-info-tab={activeInfoTabKey}
                 data-modal-size="standard"
                 data-modal-centering={isFullscreen ? 'viewport' : 'workspace'}
                 className={cn(
@@ -495,21 +658,29 @@ export function GraphViewportShell({
                 onClick={(e) => e.stopPropagation()}
               >
               <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Info className="h-4 w-4 text-primary" strokeWidth={1.75} />
-                  <span>{infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}</span>
+                <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+                  <Info className="h-4 w-4 shrink-0 text-primary" strokeWidth={1.75} />
+                  <span className="truncate">
+                    {infoTitle ?? (isEn ? 'Graph Legend & Guide' : '图谱图例与指标说明')}
+                  </span>
+                  {activeInfoTabLabel && (
+                    <Badge variant="primary" className="shrink-0 text-[10.5px]">
+                      {activeInfoTabLabel}
+                    </Badge>
+                  )}
                 </div>
                 <button
                   type="button"
                   data-testid="graph-info-close-btn"
                   onClick={() => setInfoOpen(false)}
                   aria-label={isEn ? 'Close guide' : '关闭说明'}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-subtle hover:text-foreground cursor-pointer"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto sk-scroll-pane px-4 py-3.5 text-xs leading-relaxed text-foreground/90 space-y-3.5">
+                {infoGuide ? <GraphGuideContent guide={infoGuide} /> : null}
                 {infoContent}
               </div>
               <div className="flex justify-end border-t border-border px-4 py-2.5 bg-surface-subtle/40">

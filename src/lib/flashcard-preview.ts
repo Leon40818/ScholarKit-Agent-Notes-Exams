@@ -578,6 +578,21 @@ export interface MasonryWeightTelemetry {
 
 export type MasonryVisualWeight = 'hero' | 'elevated' | 'standard' | 'compact';
 
+export type MasonryPrimaryDriver = 'fragility' | 'weakness' | 'intent' | 'roi' | 'mastered';
+
+export interface MasonryWeightBreakdown {
+  /** Layer 1: Personal memory fragility = lapseBurden + masteryDelta (-18..+62). */
+  personalFragility: number;
+  /** Layer 2: Exam importance ROI after mastery attenuation (0..20). */
+  effectiveImportance: number;
+  /** Layer 3: Explicit learner curation intent (boost/flag/star, 0..16). */
+  curationIntent: number;
+  /** Layer 4: Deterministic anti-alignment micro-jitter (-6..+6). */
+  jitter: number;
+  /** Dominant business reason behind this card's visual weight tier. */
+  primaryDriver: MasonryPrimaryDriver;
+}
+
 export interface WeightedMasonryProfile {
   /** Deterministic 32-bit hash unique to (cardId, colIdx, telemetryBucket). */
   seed: number;
@@ -589,6 +604,8 @@ export interface WeightedMasonryProfile {
   weightScore: number;
   /** 4-tier visual prominence bucket driving vertical scale & subtle emphasis. */
   weightTier: MasonryVisualWeight;
+  /** Transparent learner-first 4-layer weight decomposition for telemetry, debugging & tooltips. */
+  weightBreakdown: MasonryWeightBreakdown;
   /** Front face maximum height in rem (8.0..18.5rem; respects unclipped floor). */
   frontMaxHeightRem: number;
   /** Back face maximum height in rem (10.5..34.5rem; dramatic organic variance). */
@@ -618,21 +635,23 @@ export interface WeightedMasonryProfile {
 }
 
 const MASONRY_IMPORTANCE_WEIGHT: Record<ImportanceTier, number> = {
-  S: 38,
-  A: 28,
-  B: 16,
-  C: 6,
+  S: 20,
+  A: 14,
+  B: 8,
+  C: 3,
   D: 0,
 };
 
 /**
- * Computes a telemetry-weighted deterministic per-card masonry profile (`v4.8.8`):
- * - Combines exam importance (S > A > B > C > D), error/lapse urgency + leech bonus,
- *   mastery deficit/mastered suppression, user curation signals (boost/flag/star),
- *   subtle content richness, and controlled per-card/column FNV-1a hash jitter (`[-9, +9]`).
- * - Maps the resulting `weightScore` (0..100) into 4 distinct visual weight tiers
- *   (`hero | elevated | standard | compact`) with rich height variance and front-only
- *   anti-collapse minimums while keeping every column strictly equal width.
+ * Computes a learner-first deterministic per-card masonry profile (`v4.8.9`):
+ * - Layer 1 (~62%): Personal memory fragility — diminishing lapse burden + leech boost
+ *   (0..38) + mastery deficit (-18..+24). Personal forgetting risk always outranks static tags.
+ * - Layer 2 (~20%): Exam importance ROI (S=20, A=14, B=8, C=3, D=0, unknown=6) gated by
+ *   mastery attenuation (0.35x when L4/L5 with 0 lapses; 0.6x when L4/L5 with prior lapses
+ *   non-leech; 1.0x when unmastered/leech) so mastered S-tier drops cleanly into `compact`.
+ * - Layer 3 (~12-16%): Explicit learner curation intent capped at 16 (boost=10, flag=7, star=4).
+ * - Layer 4 (~6%): Deterministic per-card/column FNV-1a micro-jitter (`[-6, +6]`) plus subtle
+ *   content length nudge (`0..3`) to break horizontal alignment without inverting priority tiers.
  */
 export function computeWeightedMasonryProfile(
   telemetry: MasonryWeightTelemetry,
@@ -654,29 +673,63 @@ export function computeWeightedMasonryProfile(
   const isLeech = lapses >= leechThreshold;
   const masteryLevel =
     typeof telemetry.masteryLevel === 'number' && Number.isFinite(telemetry.masteryLevel)
-      ? Math.round(telemetry.masteryLevel)
+      ? Math.max(0, Math.min(5, Math.round(telemetry.masteryLevel)))
       : 0;
 
-  // 1) Objective + behavioral learning telemetry score (baseline 16 keeps B-moderate strictly in standard & C/D-mastered strictly in compact)
-  const importanceBase =
+  // Layer 1 (~62%): Personal memory fragility (diminishing lapse curve + leech + mastery deficit)
+  const lapseCurve =
+    lapses === 0
+      ? 0
+      : lapses === 1
+        ? 10
+        : lapses === 2
+          ? 19
+          : Math.min(27, 19 + (lapses - 2) * 4);
+  const lapseBurden = lapseCurve + (isLeech ? 11 : 0); // 0..38
+  const masteryDelta =
+    masteryLevel === 1
+      ? 24
+      : masteryLevel === 2
+        ? 16
+        : masteryLevel === 0
+          ? 10
+          : masteryLevel === 3
+            ? 6
+            : masteryLevel === 4
+              ? -10
+              : -18;
+  const personalFragility = lapseBurden + masteryDelta; // -18..+62
+
+  // Layer 2 (~20%): Exam importance ROI with mastery attenuation gate
+  const rawImportance =
     telemetry.importanceTier && telemetry.importanceTier in MASONRY_IMPORTANCE_WEIGHT
       ? MASONRY_IMPORTANCE_WEIGHT[telemetry.importanceTier]
-      : 12;
-  const lapseUrgency = Math.min(28, lapses * 7) + (isLeech ? 10 : 0);
-  const masteryDelta =
-    masteryLevel === 1 ? 16 : masteryLevel === 2 ? 10 : masteryLevel >= 4 ? -12 : 0;
-  const curationBonus =
-    (telemetry.boosted ? 10 : 0) + (telemetry.flagged ? 6 : 0) + (telemetry.starred ? 4 : 0);
+      : 6;
+  const masteryAttenuation =
+    masteryLevel >= 4 && !isLeech && lapses === 0
+      ? 0.35
+      : masteryLevel >= 4 && lapses > 0 && !isLeech
+        ? 0.6
+        : 1.0;
+  const effectiveImportance = Math.round(rawImportance * masteryAttenuation); // 0..20
+
+  // Layer 3 (~12-16%): Explicit user curation intent
+  const curationIntent = Math.min(
+    16,
+    (telemetry.boosted ? 10 : 0) + (telemetry.flagged ? 7 : 0) + (telemetry.starred ? 4 : 0),
+  );
+
+  // Layer 4 (~6%): Subtle content richness nudge (0..3) & deterministic micro-jitter ([-6, +6])
   const safeContentLength =
     typeof telemetry.contentLength === 'number' && Number.isFinite(telemetry.contentLength)
-      ? telemetry.contentLength
+      ? Math.max(0, telemetry.contentLength)
       : 0;
   const contentNudge =
-    safeContentLength > 160
-      ? Math.min(4, Math.floor((safeContentLength - 160) / 180))
+    safeContentLength > 180
+      ? Math.min(3, Math.floor((safeContentLength - 180) / 240))
       : 0;
 
-  // 2) Per-card + per-column deterministic FNV-1a hashes so identical telemetry still staggers organically
+  // Per-card + per-column deterministic FNV-1a hashes so identical telemetry still staggers organically
   const telemetryBucket = [
     telemetry.importanceTier ?? 'N',
     `L${Math.min(9, lapses)}`,
@@ -690,9 +743,47 @@ export function computeWeightedMasonryProfile(
   const hHeight = fnv1a32(`${safeCardId}::col-${safeCol}::height`, columnSeed ^ 0x9e3779b9);
   const hPad = fnv1a32(`${safeCardId}::col-${safeCol}::pad`, columnSeed ^ 0xa5a5a5a5);
 
-  const jitter = (hJitter % 19) - 9; // [-9, +9]
-  const rawScore = 16 + importanceBase + lapseUrgency + masteryDelta + curationBonus + contentNudge + jitter;
+  const jitter = (hJitter % 13) - 6; // [-6, +6]
+  const rawScore =
+    18 + personalFragility + effectiveImportance + curationIntent + contentNudge + jitter;
   const weightScore = Math.max(0, Math.min(100, Math.round(rawScore)));
+
+  const primaryDriver: MasonryPrimaryDriver = (() => {
+    if (masteryLevel >= 4 && !isLeech && lapses === 0 && curationIntent < 10) {
+      return 'mastered';
+    }
+    if (
+      isLeech ||
+      (lapseBurden > 0 &&
+        lapseBurden >= Math.max(masteryDelta, effectiveImportance, curationIntent))
+    ) {
+      return 'fragility';
+    }
+    if (
+      curationIntent > 0 &&
+      curationIntent >= Math.max(lapseBurden, Math.max(0, masteryDelta), effectiveImportance)
+    ) {
+      return 'intent';
+    }
+    if (masteryLevel >= 1 && masteryLevel <= 2 && masteryDelta >= effectiveImportance) {
+      return 'weakness';
+    }
+    if (effectiveImportance > 0 && effectiveImportance >= Math.max(0, masteryDelta)) {
+      return 'roi';
+    }
+    if (masteryDelta > 0) {
+      return 'weakness';
+    }
+    return 'mastered';
+  })();
+
+  const weightBreakdown: MasonryWeightBreakdown = {
+    personalFragility,
+    effectiveImportance,
+    curationIntent,
+    jitter,
+    primaryDriver,
+  };
 
   const weightTier: MasonryVisualWeight =
     weightScore >= 68
@@ -800,6 +891,7 @@ export function computeWeightedMasonryProfile(
     heightFactor,
     weightScore,
     weightTier,
+    weightBreakdown,
     frontMaxHeightRem,
     backMaxHeightRem,
     cardMinHeightRem,

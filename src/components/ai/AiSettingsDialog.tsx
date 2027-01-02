@@ -104,6 +104,7 @@ import {
 } from '@/components/ui/dialog';
 import { EffortVisualSlider } from '@/components/ui/effort-visual-slider';
 import { FormFieldHeader, LinearSwitch } from '@/components/ui/filter-checkbox';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { UnifiedSelect } from '@/components/ui/unified-select';
@@ -111,6 +112,7 @@ import { WorkflowStepper, type WorkflowStepItem } from '@/components/ui/workflow
 import { WriteOnlySecretInput } from '@/components/ui/write-only-secret-input';
 import { AiMediaEmbeddingSettingsTab } from './AiMediaEmbeddingSettingsTab';
 import { formatCompactTokens, inferModelContextLimit } from '@/lib/context-metrics';
+import { getAiSettingsTabGuides } from '@/lib/tab-info-guides';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -1651,6 +1653,7 @@ export function AiSettingsDialog({
     media_rag: false,
     transport: httpOrigin && draft.useCorsProxy && !proxyUrlValidation.ok,
   };
+  const aiSettingsTabGuides = useMemo(() => getAiSettingsTabGuides(locale), [locale]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1665,6 +1668,12 @@ export function AiSettingsDialog({
             <DialogTitle className="text-sm font-semibold leading-snug text-foreground">
               {isEn ? 'AI Tutor API Settings' : 'AI 助教 API 配置'}
             </DialogTitle>
+            <PageInfoButton
+              data-testid="ai-settings-info-btn"
+              title={isEn ? 'AI Tutor API Settings' : 'AI 助教 API 配置'}
+              tabGuides={aiSettingsTabGuides}
+              activeTabKey={activeTab}
+            />
             <Badge variant="ok" size="compact">
               <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.75} />
               <span>{isEn ? 'Local Browser Only' : '自有密钥 · 仅存本机浏览器'}</span>

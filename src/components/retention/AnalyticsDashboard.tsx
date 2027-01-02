@@ -113,7 +113,10 @@ import { AiMarkdown } from '@/components/ai/AiMarkdown';
 import { OPEN_EXPORT_CENTER_LOCAL_MOUNT_EVENT } from '@/components/shell/ExportCenterDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { PageInfoButton } from '@/components/ui/page-info-button';
+import {
+  PageInfoButton,
+  type TabScopedInfoGuide,
+} from '@/components/ui/page-info-button';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { useI18n, type UiLocale } from '@/lib/i18n';
 import { cn, formatTimer } from '@/lib/utils';
@@ -1557,6 +1560,100 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
   const insightBadgeContrastClass =
     '[--sk-chart-core-ink:#9F1239] [--sk-chart-core-soft:rgba(244,63,94,0.12)] [--sk-chart-warn-ink:#92400E] [--sk-chart-warn-soft:rgba(245,158,11,0.14)] [--sk-chart-ok-ink:#065F46] [--sk-chart-ok-soft:rgba(16,185,129,0.13)] dark:[--sk-chart-core-ink:#FFE4E6] dark:[--sk-chart-core-soft:rgba(159,18,57,0.58)] dark:[--sk-chart-warn-ink:#FEF3C7] dark:[--sk-chart-warn-soft:rgba(146,64,14,0.55)] dark:[--sk-chart-ok-ink:#D1FAE5] dark:[--sk-chart-ok-soft:rgba(6,95,70,0.55)]';
 
+  const analyticsTabGuides = useMemo<Record<AnalyticsTabId, TabScopedInfoGuide>>(
+    () =>
+      isEn
+        ? {
+            overview: {
+              tabLabel: 'Global Overview',
+              what: 'Brings together course mastery, memory retention health, daily activity heatmaps, 30-day review workload forecasts, card maturity, and AI phase review reports.',
+              outcome:
+                'Gives you a 3-second pulse on retention stability and upcoming review load, plus saveable AI diagnostic reports for longitudinal self-tracking.',
+              how: [
+                'Check the top 4 core metrics and target retention delta to see whether memory retention and today’s due queue are on track.',
+                'Scroll through the activity heatmap, forecast bars, and card maturity breakdown to spot overload peaks or steep forgetting drops.',
+                'Use the AI Phase Diagnostic section below to generate, save, and compare periodic study reviews side by side.',
+              ],
+              tips: [
+                'Hover any chart legend item to cross-highlight related series; click chart bars or points to jump straight to remediation.',
+              ],
+            },
+            exams: {
+              tabLabel: 'Exam Diagnostic Archive',
+              what: 'Archives every completed mock exam and error drill, allowing you to reopen full diagnostic workspaces and compare any two attempts longitudinally.',
+              outcome:
+                'Turns isolated scores into a clear growth curve across real mastery, pacing speed, and objective-vs-subjective quadrant shifts.',
+              how: [
+                'Click any row in the archive ledger to reopen its full interactive diagnostic workspace and inspect individual attempts in the side drawer.',
+                'Check any 2 historical attempts to reveal side-by-side deltas in score, true mastery, timing, and error patterns.',
+                'Use the Objective vs. Subjective quadrant matrix below to hover quadrants, jump back to lectures, or drill missed questions.',
+              ],
+              tips: [
+                'Press / inside the archive table to quickly filter historical attempts by exam title or date.',
+              ],
+            },
+            weak_topics: {
+              tabLabel: 'Course Weak Topics',
+              what: 'Combines Smart Flag Audit, false-fluency alerts (memorized or asked AI yet still missed in exams), and a priority-ranked course-wide weak topics ledger.',
+              outcome:
+                'Eliminates low-return busywork by surfacing the exact high-frequency, high-gap concepts that unlock the biggest pre-exam score gains.',
+              how: [
+                'Review the top Smart Flag Audit strip to add missing red flags on high-risk concepts or clear flags on mastered items.',
+                'Use the quick filter pills (High Priority, False Fluency, Flag Audit, Exam Missed, Card Lapses) to narrow the table.',
+                'Click any concept row to study it in the side drawer, or click "Drill Top 8 Cards" to launch an immediate targeted flashcard sprint.',
+              ],
+              tips: [
+                'Rows are ranked by historical exam frequency × score gap × downstream prerequisite leverage; click any column header to re-sort.',
+              ],
+            },
+          }
+        : {
+            overview: {
+              tabLabel: '全局学习概览',
+              what: '集中呈现课程掌握率、记忆留存健康度、每日活跃热力图、30 天复习负荷预测、闪卡成熟度分布以及页面底部的 AI 阶段复盘诊断报告。',
+              outcome:
+                '3 秒把握全局备考节奏与记忆衰减趋势，并在同一视图内生成、保存与纵向对比不同阶段的 AI 复盘报告。',
+              how: [
+                '先看顶部 4 格核心指标与目标留存率差值，快速确认记忆保持率与今日到期负荷是否处于健康区间。',
+                '浏览活跃热力图、负荷预测与卡片成熟度分布，定位即将到来的复习高峰或遗忘陡降区间。',
+                '下滑至底部「AI 阶段复盘诊断」选择预设视角生成报告，保存后可勾选任意两份报告展开双栏变化对比。',
+              ],
+              tips: [
+                '悬停任意图表图例可联动高亮数据项；若尚未产生闪卡记录，系统会基于现有自评与测验自动生成冷启动基线。',
+              ],
+            },
+            exams: {
+              tabLabel: '测验诊断档案',
+              what: '完整归档历次模拟考与错题重刷记录，支持随时重开考后诊断工作台，并勾选任意 2 场测验展开纵向进步对比。',
+              outcome:
+                '将孤立分数转化为清晰的跨卷成长曲线，直观看见实考得分、真实掌握率与客观/主观四象限能力的演变。',
+              how: [
+                '点击档案表任意一行即可重新打开该场完整诊断工作台，点击单题或图表柱条可在右侧抽屉还原当时作答与解析。',
+                '勾选任意 2 场历史测验展开两场纵向对比，直观看见提分幅度、答题提速与顽固错题的消解情况。',
+                '在客观题 vs 主观题四象限矩阵中悬停象限或条目，一键定位对应讲义或发起针对性重刷。',
+              ],
+              tips: [
+                '在档案表搜索框按 / 可快速按试卷名或日期定位某一场历史测验。',
+              ],
+            },
+            weak_topics: {
+              tabLabel: '全课薄弱点总表',
+              what: '整合考前红旗巡检、虚假熟练提醒（背熟或问过 AI 仍失分）以及按考前性价比排序的全课薄弱知识点总表。',
+              outcome:
+                '避开盲目刷题的伪忙碌，把有限考前时间精准投向考频高、失分缺口大且能带动下游知识链的关键盲区。',
+              how: [
+                '优先处理顶部「考前红旗巡检」与虚假熟练提醒，一键给漏标高危考点补红旗或为已掌握项撤旗减负。',
+                '点击表格左上方的快捷筛选（考前最划算 / 背熟问过仍错 / 标旗巡检 / 考过失分 / 有闪卡遗忘）聚焦目标子集。',
+                '点击任意行在右侧抽屉精读知识卡，或点右上角「刷前 8 个薄弱卡」一键进入定向闪卡冲刺。',
+              ],
+              tips: [
+                '默认按「历卷真实考频权重 × 失分缺口 × 下游带动系数」综合降序排列，也可点击任意列头重新排序。',
+              ],
+            },
+          },
+    [isEn],
+  );
+
   return (
     <PageSheet
       data-testid="analytics-dashboard"
@@ -1564,8 +1661,10 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
       padding="standard"
       className="mb-12"
     >
+      {/* Cohesive Top Control Flow: Header + UnderlineTabs -> 16px into Active Tab (preserving 32px between inner sections) */}
+      <div data-testid="analytics-intake-shell" className="space-y-4">
       {/* Canvas-First Page Header + UnderlineTabs (C12: Zero White Card Header Box) */}
-      <header className="space-y-3">
+      <header className="space-y-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -1578,6 +1677,8 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
               <PageInfoButton
                 data-testid="analytics-info-btn"
                 title={t('analytics.title')}
+                tabGuides={analyticsTabGuides}
+                activeTabKey={activeTab}
                 summary={
                   isEn
                     ? 'Multi-dimensional learning analytics across memory stability, review workload forecast, exam diagnostic archives, and weakness quadrants.'
@@ -1703,7 +1804,6 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           }}
           ariaLabel={isEn ? 'Analytics sections' : '分析中心视图切换'}
           size="md"
-          className="pt-1"
         />
 
         {/* Cold-start transparency notice when fsrsReviewLogs is empty (Tab 1 only) */}
@@ -2317,8 +2417,8 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                         })()}
                       </div>
 
-                      {/* Concept Diagnostic List (Hairline Rows + Bidirectional Hover Micro-Scale) */}
-                      <div className="lg:col-span-7 lg:pl-6 divide-y divide-border/70 max-h-[268px] overflow-y-auto sk-scroll-pane pr-1">
+                      {/* Concept Diagnostic List (Hairline Rows + Bidirectional Hover Micro-Scale + Natural Wheel Chaining) */}
+                      <div className="lg:col-span-7 lg:pl-6 divide-y divide-border/70 max-h-[268px] overflow-y-auto sk-thin-scrollbar pr-1">
                         {filteredObjSubPoints.map((pt) => {
                           const qMeta = OBJ_SUB_QUADRANT_META[pt.quadrant];
                           const isHovered =
@@ -2688,9 +2788,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
         </div>
       )}
 
-      {/* TAB 1: Global Learning Overview */}
+      {/* TAB 1: Global Learning Overview (preserves 32px space-y-8 between major analytical blocks) */}
       {activeTab === 'overview' && (
-        <>
+        <div data-testid="analytics-overview-tab" className="space-y-8">
 
       {/* Unified Asymmetric 4-KPI Summary Strip (Swiss Number-Unit Separation + Tufte Comparators) */}
       {(() => {
@@ -3568,7 +3668,7 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
                 ].map(({ tag, rep }) => (
                   <div
                     key={rep.id}
-                    className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5 max-h-[460px] overflow-y-auto sk-scroll-pane"
+                    className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5 max-h-[460px] overflow-y-auto sk-thin-scrollbar"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
                       <div className="min-w-0">
@@ -3592,8 +3692,9 @@ export function AnalyticsDashboard({ focusSection = null }: AnalyticsDashboardPr
           )}
         </div>
       </section>
-        </>
+        </div>
       )}
+      </div>
     </PageSheet>
   );
 }

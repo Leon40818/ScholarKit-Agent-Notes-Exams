@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   Bookmark,
   BookOpen,
   Check,
+  CheckCircle2,
   Clock,
   FileCheck2,
   Flag,
@@ -491,8 +493,9 @@ export function CollectionsView() {
 
   return (
     <PageSheet className="mb-12">
-      {/* Cohesive Top Workspace Block: Header + Group Bar + Actions + Flat Filter */}
-      <div className="space-y-4">
+      {/* Cohesive Top Intake Control Flow: Header + Group Bar + Actions + Borderless Filter -> Stream (16-20px gap) */}
+      <div data-testid="collections-intake-flow" className="space-y-4">
+      <div className="space-y-3">
       {/* Page Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -642,7 +645,6 @@ export function CollectionsView() {
       {/* Group Navigation Strip */}
       <section
         data-testid="collections-group-strip"
-        className="pt-1"
       >
         <div className="flex flex-wrap items-center gap-2">
           {/* Virtual: All Collected */}
@@ -926,20 +928,22 @@ export function CollectionsView() {
 
       {/* C10 Carrier B + C12 Flat Surface: In-Flow Collapsible Filter Bar */}
       {activeIds.length > 0 && (
-        <CollectionsInlineFilterPanel
-          activeIds={activeIds}
-          matchedCount={visibleIds.length}
-          dateFilter={dateFilter}
-          onDateFilterChange={setDateFilter}
-          sortValue={sortMode}
-          sortOptions={
-            isVirtualFlagged
-              ? COLLECTION_SORT_OPTIONS_FLAGGED
-              : COLLECTION_SORT_OPTIONS_COLLECTED
-          }
-          onSortChange={setSortMode}
-          onLaunchAiReview={() => launchScopedAiReview(visibleIds)}
-        />
+        <div className="pt-0.5">
+          <CollectionsInlineFilterPanel
+            activeIds={activeIds}
+            matchedCount={visibleIds.length}
+            dateFilter={dateFilter}
+            onDateFilterChange={setDateFilter}
+            sortValue={sortMode}
+            sortOptions={
+              isVirtualFlagged
+                ? COLLECTION_SORT_OPTIONS_FLAGGED
+                : COLLECTION_SORT_OPTIONS_COLLECTED
+            }
+            onSortChange={setSortMode}
+            onLaunchAiReview={() => launchScopedAiReview(visibleIds)}
+          />
+        </div>
       )}
       </div>
 
@@ -1013,6 +1017,7 @@ export function CollectionsView() {
           sortMode={sortMode}
           activeCourse={activeCourse}
           moduleMetaMap={moduleMetaMap}
+          getConceptStatus={getConceptStatus}
           getConceptCollectionIds={getConceptCollectionIds}
           getConceptFlag={getConceptFlag}
           colorLegends={colorLegends}
@@ -1031,6 +1036,7 @@ export function CollectionsView() {
           clozeHideSignal={clozeHideSignal}
         />
       )}
+      </div>
     </PageSheet>
   );
 }
@@ -1040,6 +1046,7 @@ function PaginatedConceptCardsList({
   sortMode,
   activeCourse,
   moduleMetaMap,
+  getConceptStatus,
   getConceptCollectionIds,
   getConceptFlag,
   colorLegends,
@@ -1061,6 +1068,7 @@ function PaginatedConceptCardsList({
   sortMode: CollectionSortMode;
   activeCourse: ReturnType<typeof useStudy>['activeCourse'];
   moduleMetaMap: Map<string, { order: number; week?: number; title: { en: string; zh: string } }>;
+  getConceptStatus: ReturnType<typeof useStudy>['getConceptStatus'];
   getConceptCollectionIds: (cid: string) => string[];
   getConceptFlag: (cid: string) => ReturnType<ReturnType<typeof useStudy>['getConceptFlag']>;
   colorLegends: StudyColorLegends;
@@ -1093,6 +1101,7 @@ function PaginatedConceptCardsList({
         if (!rec) return null;
         const modMeta = moduleMetaMap.get(rec.concept.moduleId);
         const memberColIds = getConceptCollectionIds(cid);
+        const itemMasteryLevel = masteryToScore(getConceptStatus(cid));
         const itemFlagColor = getConceptFlag(cid);
         const itemFlagMeta = itemFlagColor ? FLAG_META[itemFlagColor] : null;
         const activeColDisplayName = activeCollection
@@ -1104,6 +1113,45 @@ function PaginatedConceptCardsList({
         const emitHeader = Boolean(group && group.key !== lastGroupKey);
         if (group) lastGroupKey = group.key;
 
+        const masteryBadge =
+          itemMasteryLevel === 1
+            ? {
+                label: locale === 'en' ? 'Weak 1/5' : '薄弱 1/5',
+                className:
+                  'border-sem-core/45 bg-sem-core/15 text-sem-core font-semibold',
+                icon: 'alert' as const,
+              }
+            : itemMasteryLevel === 2
+              ? {
+                  label: locale === 'en' ? 'Weak 2/5' : '薄弱 2/5',
+                  className:
+                    'border-sem-warn/45 bg-sem-warn-soft/80 text-amber-800 dark:text-amber-300 font-semibold',
+                  icon: 'alert' as const,
+                }
+              : itemMasteryLevel >= 4
+                ? {
+                    label:
+                      locale === 'en'
+                        ? `Mastered ${itemMasteryLevel}/5`
+                        : `已掌握 ${itemMasteryLevel}/5`,
+                    className:
+                      'border-sem-ok/35 bg-sem-ok-soft/65 text-emerald-700 dark:text-emerald-300 font-medium',
+                    icon: 'ok' as const,
+                  }
+                : itemMasteryLevel === 3
+                  ? {
+                      label: locale === 'en' ? 'Fair 3/5' : '巩固中 3/5',
+                      className:
+                        'border-sky-500/30 bg-sky-500/8 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/12 dark:text-sky-300 font-medium',
+                      icon: null,
+                    }
+                  : {
+                      label: locale === 'en' ? 'Unrated' : '待自评',
+                      className:
+                        'border-border/80 bg-surface-subtle/60 text-muted-foreground font-medium',
+                      icon: null,
+                    };
+
         return (
           <div key={cid} className="space-y-1.5">
             {emitHeader && group && (
@@ -1113,20 +1161,23 @@ function PaginatedConceptCardsList({
               </div>
             )}
             <div className="no-print flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+              {/* 5-Tier Order: [Index 0: L1/L2 Mastery] -> [Index 1: L2 Personal Flag] -> [Index 2: L3 Low-Sat Module] -> [L4 Borderless Metadata] */}
               <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                <span className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-foreground/80">
-                  {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
+                <span
+                  data-testid={`collection-item-mastery-${cid}`}
+                  className={cn(
+                    'inline-flex h-5 items-center gap-1 rounded-full border px-2 text-[10.5px] tabular-nums',
+                    masteryBadge.className,
+                  )}
+                >
+                  {masteryBadge.icon === 'alert' && (
+                    <AlertTriangle className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                  )}
+                  {masteryBadge.icon === 'ok' && (
+                    <CheckCircle2 className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span>{masteryBadge.label}</span>
                 </span>
-                <span>{pickText(rec.moduleTitle)}</span>
-                {relDate && (
-                  <span
-                    title={relDate.full}
-                    className="inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
-                  >
-                    <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
-                    {relDate.short}
-                  </span>
-                )}
                 {itemFlagColor && itemFlagMeta && (() => {
                   const itemFlagLabel = formatStudyColorTooltip(
                     'flag',
@@ -1139,7 +1190,7 @@ function PaginatedConceptCardsList({
                       title={itemFlagLabel}
                       aria-label={itemFlagLabel}
                       className={cn(
-                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.2 text-[10px] font-medium',
+                        'inline-flex h-5 items-center gap-0.5 rounded-full border px-1.5 text-[10.5px] font-medium',
                         itemFlagMeta.badgeClass,
                       )}
                     >
@@ -1148,6 +1199,20 @@ function PaginatedConceptCardsList({
                     </span>
                   );
                 })()}
+                <span className="inline-flex h-5 items-center rounded border border-indigo-500/25 bg-indigo-500/8 px-1.5 font-mono text-[10.5px] font-medium text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-400/12 dark:text-indigo-300">
+                  {modMeta?.week ? `Week ${modMeta.week}` : `Ch.${modMeta?.order ?? 1}`}
+                </span>
+                <span className="text-muted-foreground">{pickText(rec.moduleTitle)}</span>
+                {relDate && (
+                  <span
+                    title={relDate.full}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+                  >
+                    <span aria-hidden="true" className="text-border-strong">·</span>
+                    <Clock className="h-3 w-3 shrink-0 opacity-70" strokeWidth={1.75} />
+                    {relDate.short}
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() =>

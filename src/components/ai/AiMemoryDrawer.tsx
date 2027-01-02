@@ -39,9 +39,11 @@ import {
 } from '@/components/ui/dialog';
 import { FilterCheckbox, FormFieldHeader } from '@/components/ui/filter-checkbox';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { useListView } from '@/hooks/useListView';
+import { getAiMemoryDrawerTabGuides } from '@/lib/tab-info-guides';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -467,6 +469,7 @@ export function AiMemoryDrawer({
     setEditableDrafts([]);
     onClearPendingDrafts?.();
   };
+  const memoryDrawerTabGuides = useMemo(() => getAiMemoryDrawerTabGuides(locale), [locale]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -484,11 +487,19 @@ export function AiMemoryDrawer({
                 ? 'Personal Memory Bank · Course + Global Preferences'
                 : '轻量个人记忆库 · 本课 + 全局偏好'}
             </div>
-            <DialogTitle className="mt-0.5 text-sm">
-              {isEn
-                ? `AI Tutor Memories (${memories.length})`
-                : `AI 助教学习记忆（${memories.length}）`}
-            </DialogTitle>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <DialogTitle className="text-sm">
+                {isEn
+                  ? `AI Tutor Memories (${memories.length})`
+                  : `AI 助教学习记忆（${memories.length}）`}
+              </DialogTitle>
+              <PageInfoButton
+                data-testid="ai-memory-drawer-info-btn"
+                title={isEn ? 'AI Tutor Memories' : 'AI 助教学习记忆'}
+                tabGuides={memoryDrawerTabGuides}
+                activeTabKey={kindFilter}
+              />
+            </div>
             <DialogDescription className="mt-0.5 text-[11.5px] leading-snug">
               {isEn
                 ? 'Pinned memories stay in the system prompt; other memories are retrieved dynamically by concept and misconceptions auto-cool once mastered.'

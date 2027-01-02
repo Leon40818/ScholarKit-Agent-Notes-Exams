@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -21,7 +21,9 @@ import {
 } from '@/engine/study-context';
 import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
+import { getContextDrawerTabGuides, type ContextDrawerGuideTabKey } from '@/lib/tab-info-guides';
 import { KnowledgeCard } from '@/components/study/KnowledgeCard';
 import { ComparisonMatrix } from '@/components/study/ComparisonMatrix';
 import { ConceptAnnotationsPanel } from '@/components/study/ConceptAnnotationsPanel';
@@ -78,6 +80,14 @@ export function ContextDrawer() {
   const isContextTab = rightPanelTab === 'context';
   const isAnnotationsTab = rightPanelTab === 'annotations';
   const isAiTab = rightPanelTab === 'ai';
+  const contextDrawerTabGuides = useMemo(() => getContextDrawerTabGuides(locale), [locale]);
+  const activeContextGuideKey: ContextDrawerGuideTabKey = isAiTab
+    ? 'ai'
+    : isAnnotationsTab
+      ? 'annotations'
+      : !record && drawerQuestion
+        ? 'question'
+        : 'concept';
 
   const [dragging, setDragging] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -444,6 +454,14 @@ export function ContextDrawer() {
                 )}
               </button>
             )}
+
+            <PageInfoButton
+              data-testid="context-drawer-info-btn"
+              title={isEn ? 'Side Drawer Guide' : '右侧辅助抽屉'}
+              tabGuides={contextDrawerTabGuides}
+              activeTabKey={activeContextGuideKey}
+              className="h-7 w-7"
+            />
 
             <Button
               size="icon"

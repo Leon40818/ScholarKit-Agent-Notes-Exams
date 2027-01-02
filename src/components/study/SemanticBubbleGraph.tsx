@@ -35,7 +35,9 @@ import {
   type PersonalWeaknessRecord,
 } from '@/lib/concept-importance';
 import { MASTERY_STATUS_META, masteryToScore } from '@/lib/mastery';
+import { computeGraphHudAvoidance } from '@/lib/graph-hud-avoidance';
 import {
+  GraphGuideContent,
   GraphLockedNodeBar,
   GraphViewportShell,
   useNonPassiveWheel,
@@ -318,11 +320,14 @@ export function SemanticBubbleGraph({
 
   const hoverOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
   const lockOriginRef = useRef<'canvas' | 'sidebar' | null>(null);
+  const sidebarListRef = useRef<HTMLDivElement>(null);
   const sidebarRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Per-node manual drag overrides
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
   const [transform, setTransform] = useState({ tx: 0, ty: 0, scale: 1 });
+  const [autoPanActive, setAutoPanActive] = useState(false);
+  const autoPanTimerRef = useRef<number | null>(null);
   const preIsolateTransformRef = useRef<{ tx: number; ty: number; scale: number } | null>(null);
   const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -759,9 +764,32 @@ export function SemanticBubbleGraph({
     isolatedSubgraph?.centerId,
   ]);
 
+  // Container-local sidebar scroll helper: adjusts ONLY the ranking list's internal scroll box
+  // and NEVER calls Element.scrollIntoView (which scrolls outer document ancestors on < lg / short screens).
+  const scrollRowWithinSidebar = useCallback(
+    (rowEl: HTMLDivElement | undefined, behavior: ScrollBehavior = 'auto') => {
+      const container = sidebarListRef.current;
+      if (!rowEl || !container) return;
+      if (container.scrollHeight <= container.clientHeight + 1) return;
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+      if (rowRect.top < containerRect.top) {
+        const targetTop = Math.max(0, container.scrollTop + (rowRect.top - containerRect.top));
+        container.scrollTo({ top: targetTop, behavior });
+      } else if (rowRect.bottom > containerRect.bottom) {
+        const targetTop = Math.min(
+          container.scrollHeight - container.clientHeight,
+          container.scrollTop + (rowRect.bottom - containerRect.bottom),
+        );
+        container.scrollTo({ top: targetTop, behavior });
+      }
+    },
+    [],
+  );
+
   // Bidirectional canvas -> sidebar scroll & pagination sync:
-  // - Clicking a bubble on canvas flips the sidebar to that node's page and smoothly scrolls it into view.
-  // - Hovering a bubble on canvas scrolls its row into view when present on the current page (never jumps during sidebar hover).
+  // - Clicking a bubble on canvas flips the sidebar to that node's page and smoothly scrolls inside the sidebar list only.
+  // - Hovering a bubble on canvas scrolls its row inside the sidebar list when present on the current page (never jumps outer page scroll).
   useEffect(() => {
     if (!showRankingSidebar || !lockedId || lockOriginRef.current !== 'canvas') return;
     const idx = rankedItems.findIndex((it) => it.node.id === lockedId);
@@ -773,19 +801,16 @@ export function SemanticBubbleGraph({
       }
     }
     const raf = window.requestAnimationFrame(() => {
-      sidebarRowRefs.current.get(lockedId)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      scrollRowWithinSidebar(sidebarRowRefs.current.get(lockedId), 'smooth');
     });
     return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lockedId, showRankingSidebar]);
+  }, [lockedId, showRankingSidebar, scrollRowWithinSidebar]);
 
   useEffect(() => {
     if (!showRankingSidebar || !hoveredId || hoverOriginRef.current !== 'canvas') return;
-    const rowEl = sidebarRowRefs.current.get(hoveredId);
-    if (rowEl) {
-      rowEl.scrollIntoView({ block: 'nearest' });
-    }
-  }, [hoveredId, showRankingSidebar]);
+    scrollRowWithinSidebar(sidebarRowRefs.current.get(hoveredId), 'auto');
+  }, [hoveredId, showRankingSidebar, scrollRowWithinSidebar]);
 
   const activeFocusId = hoveredId ?? lockedId;
 
@@ -873,9 +898,91 @@ export function SemanticBubbleGraph({
     });
   }, []);
 
+  const cancelAutoPanTransition = useCallback(() => {
+    if (autoPanTimerRef.current !== null) {
+      window.clearTimeout(autoPanTimerRef.current);
+      autoPanTimerRef.current = null;
+    }
+    setAutoPanActive(false);
+  }, []);
+
+  const triggerAutoPanTransition = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    if (autoPanTimerRef.current !== null) {
+      window.clearTimeout(autoPanTimerRef.current);
+    }
+    setAutoPanActive(true);
+    autoPanTimerRef.current = window.setTimeout(() => {
+      setAutoPanActive(false);
+      autoPanTimerRef.current = null;
+    }, 180);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoPanTimerRef.current !== null) {
+        window.clearTimeout(autoPanTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Gentle Safe-Viewport Auto-Pan: nudges locked nodes out from behind fixed HUDs without changing zoom
+  const nudgeNodeIntoClearViewport = useCallback(
+    (node: SemanticNetworkNode) => {
+      const el = containerRef.current;
+      const vw = el?.clientWidth || viewportSize.w;
+      const vh = el?.clientHeight || viewportSize.h;
+      const barEl = el?.querySelector('[data-testid="bubble-locked-action-bar"]');
+      const measuredBarHeight = barEl
+        ? Math.ceil(barEl.getBoundingClientRect().height) + 16
+        : undefined;
+      const bubbleR = getBubbleRadius(node);
+      setTransform((prev) => {
+        const nodeScreenX = node.x * prev.scale + prev.tx;
+        const nodeScreenY = node.y * prev.scale + prev.ty;
+        const nodeBottomExtent = Math.max(24, Math.ceil((bubbleR + 25) * prev.scale));
+        const { panDeltaX, panDeltaY } = computeGraphHudAvoidance({
+          nodeScreenX,
+          nodeScreenY,
+          viewportWidth: vw,
+          viewportHeight: vh,
+          showMinimap,
+          bottomInspectorHeight: measuredBarHeight,
+          nodeBottomExtent,
+        });
+        if (panDeltaX === 0 && panDeltaY === 0) return prev;
+        triggerAutoPanTransition();
+        return {
+          ...prev,
+          tx: prev.tx + panDeltaX,
+          ty: prev.ty + panDeltaY,
+        };
+      });
+    },
+    [viewportSize.w, viewportSize.h, showMinimap, triggerAutoPanTransition, getBubbleRadius],
+  );
+
+  // Re-verify safe-pan clearance after GraphLockedNodeBar mounts with its exact rendered height (idempotent)
+  useEffect(() => {
+    if (!lockedId || isolateNeighborhood) return;
+    const node = visibleNodeMap.get(lockedId);
+    if (!node) return;
+    const raf = window.requestAnimationFrame(() => {
+      nudgeNodeIntoClearViewport(node);
+    });
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedId, isolateNeighborhood, showMinimap, showRankingSidebar]);
+
   const handleNonPassiveWheel = useCallback(
     (e: WheelEvent) => {
       e.preventDefault();
+      cancelAutoPanTransition();
       if (wheelMode === 'pan' && !e.ctrlKey && !e.metaKey) {
         setTransform((prev) => ({
           ...prev,
@@ -887,7 +994,7 @@ export function SemanticBubbleGraph({
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       zoomAt(factor, e.clientX, e.clientY);
     },
-    [wheelMode, zoomAt],
+    [wheelMode, zoomAt, cancelAutoPanTransition],
   );
 
   useNonPassiveWheel(containerRef, handleNonPassiveWheel);
@@ -901,16 +1008,26 @@ export function SemanticBubbleGraph({
       const el = containerRef.current;
       const w = el?.clientWidth || viewportSize.w;
       const h = el?.clientHeight || viewportSize.h;
+      triggerAutoPanTransition();
       setTransform((prev) => {
         const nextScale = Math.max(prev.scale, 1.05);
+        const baseTx = Math.round(w / 2 - node.x * nextScale);
+        const baseTy = Math.round(h / 2 - node.y * nextScale);
+        const { panDeltaX, panDeltaY } = computeGraphHudAvoidance({
+          nodeScreenX: node.x * nextScale + baseTx,
+          nodeScreenY: node.y * nextScale + baseTy,
+          viewportWidth: w,
+          viewportHeight: h,
+          showMinimap,
+        });
         return {
           scale: nextScale,
-          tx: Math.round(w / 2 - node.x * nextScale),
-          ty: Math.round(h / 2 - node.y * nextScale),
+          tx: baseTx + panDeltaX,
+          ty: baseTy + panDeltaY,
         };
       });
     },
-    [isolateNeighborhood, viewportSize.w, viewportSize.h],
+    [isolateNeighborhood, viewportSize.w, viewportSize.h, showMinimap, triggerAutoPanTransition],
   );
 
   // Sync external search Locate jumps cleanly into the bubble canvas
@@ -942,6 +1059,7 @@ export function SemanticBubbleGraph({
   const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('[data-bubble-hud="true"], [data-graph-hud="true"]')) return;
+    cancelAutoPanTransition();
     suppressNextClickRef.current = false;
     dragRef.current = {
       mode: 'pan',
@@ -1056,6 +1174,7 @@ export function SemanticBubbleGraph({
   const panFromMinimapEvent = (e: React.PointerEvent<SVGSVGElement>) => {
     const svg = minimapRef.current;
     if (!svg) return;
+    cancelAutoPanTransition();
     const rect = svg.getBoundingClientRect();
     const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
@@ -1289,7 +1408,10 @@ export function SemanticBubbleGraph({
       </div>
 
       {/* Scrollable Ranked Concept Rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 sk-scroll-pane">
+      <div
+        ref={sidebarListRef}
+        className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 sk-scroll-pane"
+      >
         {rankingListView.pageItems.length === 0 ? (
           <div className="p-6 text-center text-muted-foreground space-y-2">
             <p className="text-xs">
@@ -1489,71 +1611,154 @@ export function SemanticBubbleGraph({
       onToggleWheelMode={() => setWheelMode((m) => (m === 'zoom' ? 'pan' : 'zoom'))}
       showMinimap={showMinimap}
       onShowMinimap={() => setShowMinimap(true)}
+      infoViewKey="cluster"
+      infoViewLabel={isEn ? 'Semantic Bubble Network' : '语义关联气泡网'}
       infoTitle={
         isEn
-          ? 'Semantic Bubble Network · Legend & Metric Guide'
-          : '语义关联气泡网 · 图例与指标说明'
+          ? 'Semantic Bubble Network · Guide'
+          : '语义关联气泡网 · 使用指南'
       }
       infoContent={
-        isEn ? (
-          <>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">1. All 6 Bubble Size Metrics</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>Importance Score (0–100)</strong>: Objective exam weight combining syllabus priority, mock exam coverage, connection centrality, and prerequisite depth.</li>
-                <li><strong>Exam Frequency</strong>: Number of linked practice/mock exam questions.</li>
-                <li><strong>Personal Weakness Heat</strong>: Your mistakes, flashcard lapses, low mastery ratings, and AI questions.</li>
-                <li><strong>Connection Centrality</strong>: How densely a concept bridges other concepts across the course.</li>
-                <li><strong>Mastery Gap</strong>: Larger bubbles highlight concepts with lower self-rated mastery (1–5).</li>
-                <li><strong>Downstream Unlock Impact</strong>: How many follow-up concepts depend on learning this one first.</li>
-              </ul>
-            </section>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">2. Bubble Colors, S–D Scale & Link Strength (0%–100%)</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>3 Color Modes</strong>: Auto Topic Clusters (semantic communities), Course Chapter, or 1–5 Mastery Heat.</li>
-                <li><strong>S–D Tier Scale</strong>: S (≥80 Must-know), A (65–79 High-yield), B (45–64 Core), C (25–44 Supporting), D (&lt;25 Background).</li>
-                <li><strong>Link Strength (0%–100%)</strong>: Weighted score from direct prerequisites/contrasts, shared comparison tables, worked examples, co-occurring exam questions, shared prerequisite foundations, and semantic similarity. Drag the threshold slider to show only stronger links.</li>
-              </ul>
-            </section>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">3. Controls Across Desktop, Tablet & Mobile</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>Desktop</strong>: Click a bubble to lock it and use <strong>Neighbors only</strong> to isolate its immediate cluster (blank canvas clicks never exit isolation so dragging never misfires — click <strong>Show Full Graph</strong> in the bottom bar or press Esc to return). Drag blank canvas to pan, drag a bubble to rearrange, scroll to zoom, or double-click / click <strong>Preview Card</strong>.</li>
-                <li><strong>Tablet / Mobile</strong>: Pinch with two fingers to zoom, drag with one finger to pan, tap a bubble and press <strong>Preview Card</strong> in the bottom bar (no double-tap needed).</li>
-              </ul>
-            </section>
-          </>
-        ) : (
-          <>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">1. 全部 6 种气泡大小口径</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>考频重要度（0–100，默认）</strong>：综合大纲优先级、模拟卷出现频次、关联中心度与知识链深度算出的客观重要度。</li>
-                <li><strong>模拟卷出题数</strong>：该知识点在课程模拟卷与练习题中被考到的题目数量。</li>
-                <li><strong>个人薄弱热度</strong>：结合你的错题、闪卡遗忘、低熟练度评分与高频追问计算的个人薄弱信号。</li>
-                <li><strong>关联中心度</strong>：该知识点与全课其他知识点相互连接的紧密程度，越大说明越是承上启下的核心枢纽。</li>
-                <li><strong>掌握缺口</strong>：按你当前的 1–5 分自评计算，尚未吃透的考点气泡更大。</li>
-                <li><strong>下游带动数</strong>：学会它之后能直接或间接解锁的后续知识点数量，越大说明越值得优先打牢。</li>
-              </ul>
-            </section>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">2. 3 种配色、S–D 重要度标尺与关联度（0%–100%）</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>3 种配色模式</strong>：自动主题分组（语义相近归为同色星团）、所属章节、1–5 掌握度热力。</li>
-                <li><strong>S–D 五档标尺</strong>：S（≥80 必考重中之重）、A（65–79 高频核心）、B（45–64 常规重点）、C（25–44 辅助延伸）、D（&lt;25 背景了解）。</li>
-                <li><strong>关联度 0%–100% 与阈值滑块</strong>：综合先修依赖、易混对比、同对比表/同例题/同考题共现、共同前置基础与文本语义相似度得出；向右拖动「关联阈值」滑块只保留更强关联，让图面更清爽。</li>
-              </ul>
-            </section>
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-foreground">3. 全端操作指南（电脑 / 平板 / 手机）</h3>
-              <ul className="list-disc pl-4 space-y-1">
-                <li><strong>电脑端</strong>：单击气泡锁定并可点击底部<strong>「仅看近邻」</strong>专注看周围关联圈（近邻模式下点击空白处不会自动回退全图，防止拖拽误触；需点底部<strong>「恢复全图」</strong>或按 Esc 返回）。拖拽空白处平移、拖拽单个气泡微调位置、滚轮缩放；双击气泡或点底部<strong>「预览知识卡」</strong>展开正文。</li>
-                <li><strong>平板 / 手机端</strong>：双指捏合缩放、单指拖拽平移；轻点气泡后，直接点底部锁定栏的<strong>「预览知识卡」</strong>即可查看，无需双击。</li>
-              </ul>
-            </section>
-          </>
-        )
+        <GraphGuideContent
+          guide={
+            isEn
+              ? {
+                  tabKey: 'cluster',
+                  tabLabel: 'Semantic Bubble Network',
+                  what: 'Maps every course concept as a weighted bubble network across chapter boundaries, encoding exam weight, personal weakness, centrality, and semantic link strength in one canvas.',
+                  outcome:
+                    'Spot high-yield hub concepts, cross-chapter confusable pairs, and personal weak hotspots at a glance so you connect ideas instead of memorizing isolated definitions.',
+                  how: [
+                    'Switch Bubble Size (Importance, Exam Frequency, Personal Weakness, Centrality, Mastery Gap, or Downstream Impact) and Bubble Color (Auto Topic Clusters, Chapter, or 1–5 Mastery) in the top bar; slide Link Threshold right to keep only the strongest links.',
+                    'Click any bubble to lock it and inspect its bottom action bar; click Neighbors only to isolate its immediate semantic cluster (click Show Full Graph or press Esc to return).',
+                    'Double-click a bubble or click Preview Card to open full notes, or click Ask AI to have the tutor contrast it with its top linked peers.',
+                    'Use the top-right toolbar to zoom, toggle wheel mode, fit view, reset layout, or go fullscreen; click or drag the bottom-right minimap to jump across clusters.',
+                  ],
+                  details: [
+                    {
+                      heading: '6 Bubble Size Metrics',
+                      items: [
+                        {
+                          label: 'Importance Score (0–100, default)',
+                          description:
+                            'Objective exam weight combining syllabus priority, mock exam coverage, connection centrality, and prerequisite depth.',
+                        },
+                        {
+                          label: 'Exam Frequency',
+                          description: 'Number of linked practice and mock exam questions.',
+                        },
+                        {
+                          label: 'Personal Weakness Heat',
+                          description:
+                            'Combines your mistakes, flashcard lapses, low mastery ratings, and frequent AI asks.',
+                        },
+                        {
+                          label: 'Connection Centrality',
+                          description:
+                            'How densely a concept bridges other concepts across the entire course.',
+                        },
+                        {
+                          label: 'Mastery Gap',
+                          description:
+                            'Larger bubbles highlight concepts with lower self-rated mastery (1–5).',
+                        },
+                        {
+                          label: 'Downstream Unlock Impact',
+                          description:
+                            'How many follow-up concepts depend on mastering this one first.',
+                        },
+                      ],
+                    },
+                    {
+                      heading: 'S–D Tier Scale & Link Strength (0%–100%)',
+                      items: [
+                        {
+                          label: 'S–D Tiers',
+                          description:
+                            'S (≥80 Must-know), A (65–79 High-yield), B (45–64 Core), C (25–44 Supporting), D (<25 Background).',
+                        },
+                        {
+                          label: 'Link Strength (0%–100%)',
+                          description:
+                            'Weighted score from direct prerequisites/contrasts, shared comparison tables, worked examples, co-occurring exam questions, shared foundations, and semantic similarity.',
+                        },
+                      ],
+                    },
+                  ],
+                  tips: [
+                    'Desktop: drag blank canvas to pan, drag an individual bubble to rearrange, scroll to zoom; in Neighbors only mode, blank canvas clicks never exit isolation accidentally.',
+                    'Tablet / Mobile: pinch with two fingers to zoom, drag with one finger to pan, tap a bubble and press Preview Card in the bottom bar.',
+                  ],
+                }
+              : {
+                  tabKey: 'cluster',
+                  tabLabel: '语义关联气泡网',
+                  what: '打破线性章节边界，用气泡大小、主题配色与加权连线全景呈现全课概念之间的语义关联与考频权重网络。',
+                  outcome:
+                    '一眼识别「考频最高、关联最密或个人最薄弱」的核心枢纽考点与跨章易混概念对，用结构化联想替代孤立死记。',
+                  how: [
+                    '在顶部工具条切换「气泡大小」（量化重要度 / 模拟卷考频 / 个人薄弱热度 / 关联中心度 / 掌握缺口 / 下游带动）与「气泡颜色」（自动主题分组 / 所属章节 / 1–5 掌握度），向右拖动「关联阈值」滑块可仅保留更强关联。',
+                    '单击任意气泡锁定并展开底部固定操作栏，点击「仅看近邻」专注聚焦其直接关联圈（近邻模式下点空白不会误退，点「恢复全图」或按 Esc 返回）。',
+                    '双击气泡或点底部「预览知识卡」展开正文，点击「AI 关联提问」让 AI 串讲它与周围强关联考点的联系与辨析。',
+                    '右上角工具栏随时缩放、切换滚轮缩放/平移、全览、重置布局与全屏；拖拽空白处平移、拖拽单个气泡微调排版，或点击/拖动右下角缩略图快速跳转。',
+                  ],
+                  details: [
+                    {
+                      heading: '6 种气泡大小口径',
+                      items: [
+                        {
+                          label: '量化重要度（0–100，默认）',
+                          description:
+                            '综合大纲优先级、模拟卷出现频次、关联中心度与知识链深度算出的客观重要度。',
+                        },
+                        {
+                          label: '模拟卷出题数',
+                          description: '该知识点在课程模拟卷与练习题中被考到的题目数量。',
+                        },
+                        {
+                          label: '个人薄弱热度',
+                          description:
+                            '结合你的错题、闪卡遗忘、低熟练度评分与高频追问计算的个人薄弱信号。',
+                        },
+                        {
+                          label: '关联中心度',
+                          description:
+                            '与全课其他知识点相互连接的紧密程度，越大说明越是承上启下的核心枢纽。',
+                        },
+                        {
+                          label: '掌握度缺口',
+                          description: '按你当前的 1–5 分自评计算，尚未吃透的考点气泡更大。',
+                        },
+                        {
+                          label: '下游带动数',
+                          description:
+                            '学会它之后能直接或间接解锁的后续知识点数量，越大说明越值得优先打牢。',
+                        },
+                      ],
+                    },
+                    {
+                      heading: 'S–D 五档标尺与关联度（0%–100%）',
+                      items: [
+                        {
+                          label: 'S–D 五档重要度',
+                          description:
+                            'S（≥80 必考重中之重）、A（65–79 高频核心）、B（45–64 常规重点）、C（25–44 辅助延伸）、D（<25 背景了解）。',
+                        },
+                        {
+                          label: '关联度 0%–100%',
+                          description:
+                            '综合先修依赖、易混对比、同对比表/同例题/同考题共现、共同前置基础与文本语义相似度计算得出。',
+                        },
+                      ],
+                    },
+                  ],
+                  tips: [
+                    '电脑端：拖拽空白平移、拖拽单气泡微调、滚轮缩放；全屏时按 Esc 会先取消节点锁定/近邻，再按一次才退出全屏。',
+                    '平板 / 手机端：双指捏合缩放、单指拖拽平移；轻点气泡后直接点底部「预览知识卡」即可查看正文，无需双击。',
+                  ],
+                }
+          }
+        />
       }
       sidebar={rankingSidebarNode}
       toolbar={
@@ -1714,7 +1919,16 @@ export function SemanticBubbleGraph({
           data-testid="semantic-bubble-svg"
           className="h-full w-full cursor-grab active:cursor-grabbing"
         >
-          <g transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}>
+          <g
+            style={{
+              transform: `translate(${transform.tx}px, ${transform.ty}px) scale(${transform.scale})`,
+              transformOrigin: '0 0',
+              transformBox: 'view-box',
+              transition: autoPanActive
+                ? 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)'
+                : undefined,
+            }}
+          >
             {/* Soft Translucent Cluster Halos & Watermark Labels (hidden cleanly in neighborhood isolation mode) */}
             {colorMetric === 'cluster' &&
               !isolatedSubgraph &&
@@ -1833,7 +2047,11 @@ export function SemanticBubbleGraph({
                       }
                       return;
                     }
-                    setLockedId((prev) => (prev === node.id ? null : node.id));
+                    const nextLocked = lockedId === node.id ? null : node.id;
+                    setLockedId(nextLocked);
+                    if (nextLocked) {
+                      nudgeNodeIntoClearViewport(node);
+                    }
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -1878,17 +2096,14 @@ export function SemanticBubbleGraph({
           </g>
         </svg>
 
-        {/* Interactive Overview Minimap (Click / Drag to Pan, sits cleanly above bottom-right HUD) */}
+        {/* Interactive Overview Minimap (Seated flush in bottom-right corner now that zoom toolbar lives at top-right) */}
         {showMinimap && displayedNodes.length > 0 && (
           <div
             data-testid="bubble-minimap"
             data-bubble-hud="true"
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
-            className={cn(
-              'absolute bottom-14 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md',
-              lockedNode ? 'hidden lg:block' : 'hidden sm:block',
-            )}
+            className="hidden sm:block absolute bottom-3 right-3 z-10 overflow-hidden rounded-xl border border-border bg-surface/94 shadow-lg backdrop-blur-md"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2 py-1 text-[10px] text-muted-foreground">
               <span className="inline-flex items-center gap-1">
@@ -1953,12 +2168,17 @@ export function SemanticBubbleGraph({
           </div>
         )}
 
-        {/* Enriched Hover Evidence Tooltip (Importance Score + Exam Coverage + Semantic Link Evidences) */}
+        {/* Enriched Hover Evidence Tooltip (Anchored dynamically from measured canvas width so it NEVER collides with top-right zoom toolbar) */}
         {hoveredNode && focusedNeighborhood && (
           <div
             data-testid="bubble-hover-tooltip"
             data-bubble-hud="true"
-            className="pointer-events-none absolute left-3 top-3 z-20 max-w-[330px] rounded-xl border border-border-strong bg-surface/96 p-2.5 text-xs shadow-xl backdrop-blur-md space-y-1.5"
+            className={cn(
+              'pointer-events-none absolute left-3 z-20 rounded-xl border border-border-strong bg-surface/96 p-2.5 text-xs shadow-xl backdrop-blur-md space-y-1.5',
+              viewportSize.w >= 780
+                ? 'top-3 max-w-[min(330px,calc(100%-26.5rem))]'
+                : 'top-14 max-w-[min(320px,calc(100%-1.5rem))]',
+            )}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="font-semibold text-foreground leading-snug">
@@ -2026,6 +2246,8 @@ export function SemanticBubbleGraph({
         {lockedNode && (
           <GraphLockedNodeBar
             testId="bubble-locked-action-bar"
+            minimapVisible={showMinimap}
+            narrowCanvas={viewportSize.w < 960}
             title={isEn ? lockedNode.titleEn : lockedNode.titleZh}
             badgeText={
               importanceMap.get(lockedNode.id)

@@ -1,25 +1,39 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
+  CheckCircle2,
+  CircleDashed,
+  CircleDot,
+  FileQuestion,
   Flag,
+  Layers,
   PanelRightClose,
   PanelRightOpen,
   PauseCircle,
   PenLine,
   Play,
+  RefreshCw,
   RotateCcw,
   Star,
   Tag,
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { CompiledConceptBlock, MasteryStatus } from '@schema/index';
+import type { CompiledConceptBlock, ImportanceTier, MasteryStatus } from '@schema/index';
 import type { ConceptAnnotationRecord, StoredFsrsCard } from '@/engine/db';
 import { useColorLegends } from '@/engine/study-context';
 import { STUDY_COLORS, formatStudyColorTooltip } from '@/lib/annotation-colors';
+import { IMPORTANCE_TIER_META } from '@/lib/concept-importance';
 import { FLAG_META, type FlagColor } from '@/lib/flags';
 import { isPersonalFlashcard } from '@/lib/flashcard-preview';
+import {
+  resolveFlashcardHealthBadgeMeta,
+  resolveFlashcardTypeBadgeMeta,
+  type FlashcardHealthIconKey,
+  type FlashcardTypeIconKey,
+} from '@/lib/flashcard-tag-semantics';
 import { isCardSuspended } from '@/lib/fsrs-session';
 import type { UiLocale } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
@@ -34,6 +48,22 @@ import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import { FlashcardCardFace } from './FlashcardCardFace';
+import { IMPORTANCE_CARD_STYLE } from './FlashcardCatalogGrid';
+
+const DETAIL_HEALTH_ICONS: Record<FlashcardHealthIconKey, typeof AlertTriangle> = {
+  'alert-triangle': AlertTriangle,
+  'circle-dot': CircleDot,
+  'check-circle-2': CheckCircle2,
+  'refresh-cw': RefreshCw,
+  'circle-dashed': CircleDashed,
+};
+
+const DETAIL_TYPE_ICONS: Record<FlashcardTypeIconKey, typeof BookOpen> = {
+  'book-open': BookOpen,
+  layers: Layers,
+  'file-question': FileQuestion,
+  'pen-line': PenLine,
+};
 
 type PreviewSideMode = 'front' | 'back' | 'both';
 
@@ -76,6 +106,8 @@ export interface FlashcardDetailEditModalProps {
   entrySource?: FlashcardDetailEntrySource;
   linkedConcept: CompiledConceptBlock | null;
   conceptMasteryStatus: MasteryStatus | null;
+  importanceTier?: ImportanceTier;
+  leechThreshold?: number;
   annotations: readonly ConceptAnnotationRecord[];
   resolvedMnemonic?: string;
   isEn: boolean;
@@ -113,6 +145,8 @@ export function FlashcardDetailEditModal({
   entrySource = 'browse',
   linkedConcept,
   conceptMasteryStatus,
+  importanceTier,
+  leechThreshold = 4,
   annotations,
   resolvedMnemonic,
   isEn,
@@ -186,6 +220,19 @@ export function FlashcardDetailEditModal({
 
   const isPersonal = isPersonalFlashcard(card);
   const currentMasteryStatus: MasteryStatus = conceptMasteryStatus ?? 'unassessed';
+  const healthMeta = resolveFlashcardHealthBadgeMeta({
+    lapses: card.lapses,
+    reps: card.reps,
+    leechFlagged: card.leechFlagged,
+    leechThreshold,
+    masteryStatus: conceptMasteryStatus,
+    isEn,
+  });
+  const typeMeta = resolveFlashcardTypeBadgeMeta({ card, isEn, isPersonal });
+  const HealthIcon = DETAIL_HEALTH_ICONS[healthMeta.iconKey];
+  const TypeIcon = DETAIL_TYPE_ICONS[typeMeta.iconKey];
+  const tierMeta = importanceTier ? IMPORTANCE_TIER_META[importanceTier] : null;
+  const tierStyle = importanceTier ? IMPORTANCE_CARD_STYLE[importanceTier] : null;
 
   const parsedTags = tagsDraft
     .split(/[,，\s]+/)
@@ -235,10 +282,53 @@ export function FlashcardDetailEditModal({
       >
         {/* Header (C9 .sk-modal-header with pr-12 clearance for Dialog close x) */}
         <div className="sk-modal-header flex shrink-0 items-center justify-between gap-3 bg-surface">
-          <div className="min-w-0 space-y-0.5">
-            <DialogTitle className="truncate text-sm sm:text-base font-semibold text-foreground">
-              {titleDraft.trim() || card.title}
-            </DialogTitle>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                data-testid="fc-detail-header-badges"
+                className="flex shrink-0 flex-wrap items-center gap-1.5"
+              >
+                <span
+                  data-testid="fc-detail-health-badge"
+                  data-health-tier={healthMeta.tier}
+                  data-visual-tier={healthMeta.visualTier}
+                  title={healthMeta.title}
+                  className={cn(
+                    'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap tabular-nums',
+                    healthMeta.badgeClass,
+                  )}
+                >
+                  <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{healthMeta.label}</span>
+                </span>
+                {importanceTier && tierMeta && tierStyle && (
+                  <span
+                    title={isEn ? tierMeta.labelEn : tierMeta.labelZh}
+                    className={cn(
+                      'inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
+                      tierStyle.badgeClass,
+                    )}
+                  >
+                    {importanceTier}
+                  </span>
+                )}
+                <span
+                  data-testid="fc-detail-type-badge"
+                  data-card-type-taxonomy={typeMeta.typeKey}
+                  title={typeMeta.title}
+                  className={cn(
+                    'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap',
+                    typeMeta.badgeClass,
+                  )}
+                >
+                  <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{typeMeta.label}</span>
+                </span>
+              </div>
+              <DialogTitle className="min-w-0 truncate text-sm sm:text-base font-semibold text-foreground">
+                {titleDraft.trim() || card.title}
+              </DialogTitle>
+            </div>
             <DialogDescription className="text-[11px] text-muted-foreground">
               {isPersonal
                 ? isEn

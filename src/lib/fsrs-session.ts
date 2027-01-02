@@ -93,12 +93,15 @@ export type FlashcardVerticalRailStyle =
   | 'circle-single'
   | 'circle-double'
   | 'circle-staggered'
-  | 'compact-rect';
+  | 'compact-rect'
+  | 'icon-strip';
 
 export type FlashcardHorizontalRailStyle =
   | 'rect-ribbon'
   | 'rect-double'
   | 'icon-strip';
+
+export type FlashcardRailIconShape = 'square' | 'circle';
 
 export interface FlashcardRailLayoutConfig {
   /** Ordered list of all 11 standard flashcard actions. */
@@ -120,6 +123,8 @@ export interface FlashcardRailLayoutConfig {
   verticalStyle?: FlashcardVerticalRailStyle;
   /** Horizontal dock visual style (`top` | `bottom`). Default `'rect-ribbon'`. */
   horizontalStyle?: FlashcardHorizontalRailStyle;
+  /** Minimal icon-strip button geometry (`'square'` = rounded-lg | `'circle'` = rounded-full). Default `'square'`. */
+  iconShape?: FlashcardRailIconShape;
 }
 
 /** Semantic alias matching Spec 03 terminology. */
@@ -133,6 +138,7 @@ export const DEFAULT_FLASHCARD_RAIL_LAYOUT: FlashcardRailLayoutConfig = {
   expandMode: 'single',
   verticalStyle: 'circle-single',
   horizontalStyle: 'rect-ribbon',
+  iconShape: 'square',
 };
 
 const VALID_RAIL_ACTION_SET = new Set<string>(FLASHCARD_RAIL_ACTION_IDS);
@@ -142,12 +148,17 @@ function isValidVerticalRailStyle(v: unknown): v is FlashcardVerticalRailStyle {
     v === 'circle-single' ||
     v === 'circle-double' ||
     v === 'circle-staggered' ||
-    v === 'compact-rect'
+    v === 'compact-rect' ||
+    v === 'icon-strip'
   );
 }
 
 function isValidHorizontalRailStyle(v: unknown): v is FlashcardHorizontalRailStyle {
   return v === 'rect-ribbon' || v === 'rect-double' || v === 'icon-strip';
+}
+
+function isValidRailIconShape(v: unknown): v is FlashcardRailIconShape {
+  return v === 'square' || v === 'circle';
 }
 
 /** Derives canonical legacy `expandMode` (`'single' | 'split'`) from the active orientation style. */
@@ -174,6 +185,7 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
       expandMode: DEFAULT_FLASHCARD_RAIL_LAYOUT.expandMode,
       verticalStyle: DEFAULT_FLASHCARD_RAIL_LAYOUT.verticalStyle,
       horizontalStyle: DEFAULT_FLASHCARD_RAIL_LAYOUT.horizontalStyle,
+      iconShape: DEFAULT_FLASHCARD_RAIL_LAYOUT.iconShape,
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -259,6 +271,10 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
     }
   }
 
+  const iconShape: FlashcardRailIconShape = isValidRailIconShape(obj.iconShape)
+    ? obj.iconShape
+    : 'square';
+
   return {
     order,
     hiddenIds: Array.from(hiddenSet),
@@ -267,6 +283,7 @@ export function normalizeFlashcardRailLayout(raw: unknown): FlashcardRailLayoutC
     expandMode,
     verticalStyle,
     horizontalStyle,
+    iconShape,
   };
 }
 

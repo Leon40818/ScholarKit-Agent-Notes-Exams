@@ -138,7 +138,7 @@ export function ChartCardShell({
       </div>
 
       {showTable ? (
-        <div className="overflow-x-auto rounded-lg border border-border bg-surface-subtle/25 max-h-72 overflow-y-auto sk-scroll-pane">
+        <div className="overflow-x-auto rounded-lg border border-border bg-surface-subtle/25 max-h-72 overflow-y-auto sk-thin-scrollbar">
           <table className="w-full border-collapse text-left text-xs tabular-nums">
             <caption className="sr-only">
               {tableCaption ?? (isEn ? `${title} raw data table` : `${title} 原始数据表`)}
@@ -721,7 +721,7 @@ export function ActivityHeatmapSvg({
       </ChartTooltipBox>
 
       {granularity === 'daily' ? (
-        <div className="overflow-x-auto pb-1 sk-scroll-pane">
+        <div className="pb-1 sk-scroll-x-pane">
           <svg
             viewBox={`0 0 ${dailySvgWidth} ${dailySvgHeight}`}
             className="w-full h-auto block"
@@ -2166,7 +2166,7 @@ export function ModuleMasteryBarSvg({
         )}
       </ChartTooltipBox>
 
-      <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1 sk-scroll-pane">
+      <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1 sk-thin-scrollbar">
         {moduleMastery.map((mod, idx) => {
           const modTitle = resolveModuleTitle(mod);
           const total = Math.max(1, mod.total);

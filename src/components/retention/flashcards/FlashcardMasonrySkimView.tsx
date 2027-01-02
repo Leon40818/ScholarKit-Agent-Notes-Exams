@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  CircleDashed,
   CircleDot,
   Eye,
   EyeOff,
+  FileQuestion,
   Flag,
   Layers,
   Lightbulb,
   Maximize2,
   PenLine,
+  RefreshCw,
   Star,
   Target,
   Zap,
@@ -36,11 +38,36 @@ import {
   extractFlashcardFrontBlocks,
   isPersonalFlashcard,
 } from '@/lib/flashcard-preview';
+import {
+  formatFlashcardFooterTelemetry,
+  resolveFlashcardHealthBadgeMeta,
+  resolveFlashcardTypeBadgeMeta,
+  type FlashcardHealthIconKey,
+  type FlashcardTypeIconKey,
+} from '@/lib/flashcard-tag-semantics';
 import { sanitizeStudyHtml } from '@/lib/html-sanitize';
 import type { UiLocale } from '@/lib/i18n';
 import { masteryToScore } from '@/lib/mastery';
 import { cn } from '@/lib/utils';
 import { IMPORTANCE_CARD_STYLE } from './FlashcardCatalogGrid';
+
+const MASONRY_HEALTH_ICONS: Record<
+  FlashcardHealthIconKey,
+  typeof AlertTriangle
+> = {
+  'alert-triangle': AlertTriangle,
+  'circle-dot': CircleDot,
+  'check-circle-2': CheckCircle2,
+  'refresh-cw': RefreshCw,
+  'circle-dashed': CircleDashed,
+};
+
+const MASONRY_TYPE_ICONS: Record<FlashcardTypeIconKey, typeof BookOpen> = {
+  'book-open': BookOpen,
+  layers: Layers,
+  'file-question': FileQuestion,
+  'pen-line': PenLine,
+};
 
 export interface FlashcardMasonrySkimViewProps {
   cards: readonly StoredFsrsCard[];
@@ -496,49 +523,25 @@ export function FlashcardMasonrySkimView({
                 ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
                 : undefined;
 
-              const TypeIcon = isPersonal
-                ? PenLine
-                : card.cardType === 'question'
-                  ? AlertCircle
-                  : card.cardType === 'cloze'
-                    ? Layers
-                    : BookOpen;
-
-              const typeLabel = isPersonal
-                ? isEn
-                  ? 'Personal'
-                  : '个人'
-                : card.cardType === 'question'
-                  ? isEn
-                    ? 'Exam Q'
-                    : '题型'
-                  : card.cardType === 'cloze'
-                    ? isEn
-                      ? 'Cloze'
-                      : '挖空'
-                    : isEn
-                      ? 'Concept'
-                      : '概念';
-
-              const healthBadge = isLeech
-                ? {
-                    icon: AlertTriangle,
-                    label: isEn ? `Fragile ×${card.lapses}` : `易忘 ×${card.lapses}`,
-                    cls: 'border-sem-core/40 bg-sem-core-soft/45 text-sem-core',
-                  }
-                : masteryLevel >= 4
-                  ? {
-                      icon: CheckCircle2,
-                      label: isEn ? 'Mastered' : '已掌握',
-                      cls: 'border-sem-ok/35 bg-sem-ok-soft/40 text-sem-ok',
-                    }
-                  : masteryLevel > 0 && masteryLevel <= 2
-                    ? {
-                        icon: CircleDot,
-                        label: isEn ? `Weak ${masteryLevel}/5` : `薄弱 ${masteryLevel}/5`,
-                        cls: 'border-sem-warn/40 bg-sem-warn-soft/45 text-sem-warn',
-                      }
-                    : null;
+              const healthMeta = resolveFlashcardHealthBadgeMeta({
+                lapses: card.lapses,
+                reps: card.reps,
+                leechFlagged: card.leechFlagged,
+                leechThreshold,
+                masteryStatus,
+                masteryLevel,
+                isEn,
+              });
+              const typeMeta = resolveFlashcardTypeBadgeMeta({ card, isEn, isPersonal });
+              const HealthIcon = MASONRY_HEALTH_ICONS[healthMeta.iconKey];
+              const TypeIcon = MASONRY_TYPE_ICONS[typeMeta.iconKey];
+              const footerTelemetry = formatFlashcardFooterTelemetry({
+                reps: card.reps,
+                lapses: card.lapses,
+                isLeech: healthMeta.tier === 'leech',
+                isEn,
+              });
+              const hasNonDuplicateFrontSignals = Boolean(isBoosted || clozeCount > 0);
 
               const isTruncatedAny = hideAnswers
                 ? frontPreview.truncated
@@ -578,9 +581,25 @@ export function FlashcardMasonrySkimView({
                     !tierStyle?.spineStyle && profile.accentRingClass,
                   )}
                 >
-                  {/* SLOT 1 (Top-Left: Objective Identity) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
-                  <div className="flex shrink-0 items-center justify-between gap-2 pb-1.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
+                  {/* SLOT 1 (Top-Left: [1. Mastery/Health] [2. Tier S-D] [3. Color-Coded Type]) + SLOT 2 (Top-Right: Personal Marks ONLY) */}
+                  <div className="flex shrink-0 items-start justify-between gap-2 pb-1.5">
+                    <div
+                      data-testid={`flashcard-skim-identity-${card.id}`}
+                      className="flex min-w-0 flex-wrap items-center gap-1.5"
+                    >
+                      <span
+                        data-testid={`flashcard-skim-health-badge-${card.id}`}
+                        data-health-tier={healthMeta.tier}
+                        data-visual-tier={healthMeta.visualTier}
+                        title={healthMeta.title}
+                        className={cn(
+                          'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap tabular-nums',
+                          healthMeta.badgeClass,
+                        )}
+                      >
+                        <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>{healthMeta.label}</span>
+                      </span>
                       {tier && tierMeta && tierStyle && (
                         <span
                           title={
@@ -589,16 +608,24 @@ export function FlashcardMasonrySkimView({
                               : undefined
                           }
                           className={cn(
-                            'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
+                            'inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
                             tierStyle.badgeClass,
                           )}
                         >
                           {tier}
                         </span>
                       )}
-                      <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border/75 bg-surface-subtle/60 px-1.5 text-[10.5px] font-medium text-muted-foreground">
-                        <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                        <span>{typeLabel}</span>
+                      <span
+                        data-testid={`flashcard-skim-type-badge-${card.id}`}
+                        data-card-type-taxonomy={typeMeta.typeKey}
+                        title={typeMeta.title}
+                        className={cn(
+                          'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap',
+                          typeMeta.badgeClass,
+                        )}
+                      >
+                        <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>{typeMeta.label}</span>
                       </span>
                     </div>
 
@@ -652,8 +679,8 @@ export function FlashcardMasonrySkimView({
                               'sk-prose sk-cloze-masked pointer-events-none text-[12px] leading-relaxed text-foreground/85',
                               '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5',
                               '[&_h1]:my-1 [&_h1]:text-[12.5px] [&_h1]:font-semibold [&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold',
-                              '[&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px] [&_table]:my-1 [&_table]:text-[11px]',
-                              '[&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                              '[&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px] [&_table]:my-1 [&_table]:text-[11px] [&_.sk-table-wrap]:overflow-x-hidden',
+                              '[&_.katex]:text-[0.95em] [&_.sk-math-block]:my-1.5 [&_.sk-math-block]:overflow-x-hidden [&_.sk-math-block]:[scrollbar-width:none] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
                             )}
                             dangerouslySetInnerHTML={{ __html: sanitizedFrontHtml }}
                           />
@@ -682,30 +709,13 @@ export function FlashcardMasonrySkimView({
                       </MasonryBoundedOverflowBox>
                     )}
 
-                    {/* Front-Only Mode: Spoiler-free telemetry cues on hero/elevated/leech cards (anti-collapse & recall priming) */}
+                    {/* Front-Only Mode: Complementary non-duplicate study cues (never echoes Top-Left health badge or footer review/lapse counts) */}
                     {showFrontTelemetryCue && (
                       <div
                         data-testid={`flashcard-skim-front-telemetry-${card.id}`}
                         className="mt-2.5 space-y-1.5 rounded-lg border border-border/60 bg-surface-subtle/50 px-2.5 py-2 text-[11px] text-muted-foreground"
                       >
                         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                          {isLeech ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-sem-core">
-                              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              <span>
-                                {isEn
-                                  ? `High-lapse ×${card.lapses}`
-                                  : `高频易忘 ×${card.lapses}`}
-                              </span>
-                            </span>
-                          ) : card.lapses > 0 ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-sem-warn">
-                              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                              <span>
-                                {isEn ? `${card.lapses} lapses` : `遗忘 ${card.lapses} 次`}
-                              </span>
-                            </span>
-                          ) : null}
                           {isBoosted && (
                             <span className="inline-flex items-center gap-1 font-medium text-primary">
                               <Zap className="h-3 w-3 shrink-0" strokeWidth={1.75} />
@@ -722,22 +732,21 @@ export function FlashcardMasonrySkimView({
                               </span>
                             </span>
                           )}
-                          {card.reps > 0 && (isLeech || card.lapses > 0 || isBoosted) && (
-                            <span className="tabular-nums text-muted-foreground/85">
-                              {isEn ? `${card.reps} reviews` : `已复 ${card.reps} 次`}
-                            </span>
-                          )}
-                          {!isLeech && card.lapses === 0 && !isBoosted && clozeCount === 0 && (
+                          {(!hasNonDuplicateFrontSignals || isLeech) && (
                             <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
                               <Target className="h-3 w-3 shrink-0 text-primary" strokeWidth={1.75} />
                               <span>
-                                {tier
+                                {isLeech
                                   ? isEn
-                                    ? `Tier ${tier} priority · Self-recall before peeking`
-                                    : `${tier} 级高频考点 · 先口述要点再核对`
-                                  : isEn
-                                    ? 'High-priority self-check'
-                                    : '重点自测卡片'}
+                                    ? 'Recall key pitfalls before peeking'
+                                    : '先口述易混分水岭再核对背面'
+                                  : tier
+                                    ? isEn
+                                      ? `Tier ${tier} priority · Self-recall before peeking`
+                                      : `${tier} 级高频考点 · 先口述要点再核对`
+                                    : isEn
+                                      ? 'High-priority self-check'
+                                      : '重点自测卡片'}
                               </span>
                             </span>
                           )}
@@ -779,7 +788,7 @@ export function FlashcardMasonrySkimView({
                               '[&_h2]:my-1 [&_h2]:text-[12.5px] [&_h2]:font-semibold [&_h2]:text-foreground',
                               '[&_h3]:my-1 [&_h3]:text-[12px] [&_h3]:font-semibold [&_h3]:text-foreground',
                               '[&_strong]:text-foreground/95 [&_code]:text-[11px] [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:rounded-md [&_pre]:p-2 [&_pre]:text-[10.5px]',
-                              '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_.katex]:text-[0.95em] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
+                              '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_.sk-table-wrap]:overflow-x-hidden [&_.katex]:text-[0.95em] [&_.sk-math-block]:my-1.5 [&_.sk-math-block]:overflow-x-hidden [&_.sk-math-block]:[scrollbar-width:none] [&_.katex-display]:my-1.5 [&_.katex-display]:overflow-x-hidden',
                             )}
                             dangerouslySetInnerHTML={{ __html: sanitizedBackHtml }}
                           />
@@ -823,24 +832,15 @@ export function FlashcardMasonrySkimView({
                     )}
                   </div>
 
-                  {/* Footer: Read-Only Health State + Dual-View Cue (ZERO mastery rating buttons!) */}
+                  {/* Footer: Clean Borderless L4 Telemetry + Dual-View Cue (Zero duplicate health pills, ZERO mastery rating buttons!) */}
                   <div className="mt-2.5 flex shrink-0 items-center justify-between gap-2 border-t border-border/55 pt-2 text-[10.5px]">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {healthBadge ? (
-                        <span
-                          className={cn(
-                            'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-medium whitespace-nowrap',
-                            healthBadge.cls,
-                          )}
-                        >
-                          <healthBadge.icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                          <span>{healthBadge.label}</span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground/70">
-                          {isEn ? 'Unrated' : '未评估'}
-                        </span>
-                      )}
+                    <div
+                      data-testid={`flashcard-skim-footer-meta-${card.id}`}
+                      className="flex min-w-0 items-center gap-1.5 tabular-nums"
+                    >
+                      <span className="truncate font-mono text-[10.5px] text-muted-foreground/85">
+                        {footerTelemetry}
+                      </span>
                     </div>
 
                     <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-muted-foreground group-hover:text-primary transition-colors">

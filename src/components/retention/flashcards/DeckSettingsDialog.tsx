@@ -60,6 +60,7 @@ import {
   type FlashcardRailActionId,
   type FlashcardRailDockPosition,
   type FlashcardRailExpandMode,
+  type FlashcardRailIconShape,
   type FlashcardRailLayoutConfig,
   type FlashcardVerticalRailStyle,
   type FsrsDeckSettings,
@@ -81,7 +82,7 @@ import {
 } from '@/lib/srs-formula';
 import { Button } from '@/components/ui/button';
 import { LinearSwitch } from '@/components/ui/filter-checkbox';
-import { PageInfoButton } from '@/components/ui/page-info-button';
+import { PageInfoButton, type TabScopedInfoGuide } from '@/components/ui/page-info-button';
 import { SegmentedControl, type SegmentedControlItem } from '@/components/ui/segmented-control';
 import { UnderlineTabs, type UnderlineTabItem } from '@/components/ui/underline-tabs';
 import {
@@ -389,6 +390,19 @@ export function DeckSettingsDialog({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
         if (getTopPopoverLayerId()) return;
+        // Yield Escape to any nested/topmost dialog (e.g. PageInfoButton guide) mounted above DeckSettingsDialog
+        if (typeof document !== 'undefined') {
+          if (document.querySelector('[data-page-info-dialog="true"]')) return;
+          const openDialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+          const topmostDialog =
+            openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
+          if (
+            topmostDialog &&
+            topmostDialog.getAttribute('data-testid') !== 'deck-settings-dialog'
+          ) {
+            return;
+          }
+        }
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -497,6 +511,10 @@ export function DeckSettingsDialog({
     railLayout.verticalStyle ?? (railExpandMode === 'split' ? 'circle-staggered' : 'circle-single');
   const railHorizontalStyle: FlashcardHorizontalRailStyle =
     railLayout.horizontalStyle ?? 'rect-ribbon';
+  const railIconShape: FlashcardRailIconShape = railLayout.iconShape ?? 'square';
+  const isActiveStyleIconStrip = isRailHorizontal
+    ? railHorizontalStyle === 'icon-strip'
+    : railVerticalStyle === 'icon-strip';
 
   const commitRailLayout = (next: FlashcardRailLayoutConfig) => {
     const normalized = normalizeFlashcardRailLayout(next);
@@ -771,6 +789,11 @@ export function DeckSettingsDialog({
         label: isEn ? 'Compact Rect' : '紧凑矩形纵列',
         'data-testid': 'rail-style-compact-rect',
       },
+      {
+        id: 'icon-strip',
+        label: isEn ? 'Icon Strip' : '极简纯图标',
+        'data-testid': 'rail-style-vertical-icon-strip',
+      },
     ],
     [isEn],
   );
@@ -795,6 +818,127 @@ export function DeckSettingsDialog({
         'data-testid': 'rail-style-icon-strip',
       },
     ],
+    [isEn],
+  );
+
+  const iconShapeOptions = useMemo<readonly SegmentedControlItem<FlashcardRailIconShape>[]>(
+    () => [
+      {
+        id: 'square',
+        label: isEn ? 'Square' : '方形极简',
+        'data-testid': 'rail-icon-shape-square',
+      },
+      {
+        id: 'circle',
+        label: isEn ? 'Circle' : '圆形极简',
+        'data-testid': 'rail-icon-shape-circle',
+      },
+    ],
+    [isEn],
+  );
+
+  const deckSettingsTabGuides = useMemo<Record<EffectiveDialogTab, TabScopedInfoGuide>>(
+    () => ({
+      schedule: isEn
+        ? {
+            tabLabel: 'Strategy & Spacing Engine',
+            what: 'Controls your study rhythm presets, active review spacing engine (Smart Curve, Exam Cram, Steady Score, or Custom Formula), exact exam countdown, quick-next gesture, and daily limits.',
+            outcome:
+              'Every card schedules at a pace matched to your exam timeline and target recall rate, with transparent next-interval previews before you review.',
+            how: [
+              'Pick a 1-click rhythm preset at the top to apply a balanced bundle immediately without hurting your existing memory history.',
+              'Switch among the 4 spacing engines below and verify the 4-scenario live preview table to see exact next intervals.',
+              'Need custom timing? Click "Customize from this rule" on a built-in engine or apply a starter template in Custom Formula Sandbox.',
+              'Set your exact exam date & time and default quick-next rating, then expand Advanced Parameters only if you want fine-grained control.',
+            ],
+            tips: [
+              'Switching engines or presets never deletes past review logs or memory stability.',
+              'Custom formulas run safely offline and are clamped between 3 minutes and 365 days.',
+            ],
+          }
+        : {
+            tabLabel: '复习策略与间隔引擎',
+            what: '统一管理顶部一键节奏预设、4 选 1 间隔计算引擎（含自定义公式试算）、精确开考倒计时、快捷切题动作与进阶调度上限。',
+            outcome:
+              '让每张闪卡按你的考期紧迫度与目标记住率精准安排回炉时间，调整前就能在实时试算表中看到 4 档明确间隔。',
+            how: [
+              '直接点选顶部「复习节奏预设」一键套用成熟方案，随时切换绝不损伤已有长期记忆记录。',
+              '在「间隔计算引擎」中按需切换智能曲线、考前突击、稳健指数或自定义公式，并核对下方 4 档实时试算结果。',
+              '想微调算法时，可点内置引擎上的「基于此公式派生自定义」或一键套用实战模板，告别空白手写。',
+              '填写精确开考时间并选定快捷下一题默认评分；如需微调每日新卡上限或巩固步长，展开底部进阶参数即可。',
+            ],
+            tips: [
+              '所有公式均在本地沙箱安全计算，间隔自动夹紧在 3 分钟～365 天之间。',
+              '开考倒计时会实时联动「考前倒计时突击」与公式中的 remainingHours 变量。',
+            ],
+          },
+      automation: isEn
+        ? {
+            tabLabel: 'Auto Tagging',
+            what: 'Configures automatic flag and mastery reactions triggered when you repeatedly miss or effortlessly pass a card during review.',
+            outcome:
+              'Fragile cards surface automatically with high-visibility flags, while truly mastered cards clean up their warning flags without manual housekeeping.',
+            how: [
+              'Toggle individual built-in rules (R1–R4 start OFF by default so your manual flags stay untouched until you opt in).',
+              'Tune trigger thresholds (N consecutive ratings or lapses) and pick the target flag color for each rule.',
+              'Enable "Require distinct study days" on mastery cleanup rules so rapid same-day taps never clear a hard flag prematurely.',
+              'Add up to 5 no-code custom rules at the bottom if your course needs extra tagging workflows.',
+            ],
+            tips: [
+              'Undoing a rating automatically rolls back any flag or mastery change triggered by that step.',
+              'Rules in the same priority group resolve cleanly without fighting each other.',
+            ],
+          }
+        : {
+            tabLabel: '条件自动标注',
+            what: '设置在刷卡评分后自动执行的标旗、清旗与熟练度联动规则（如连错标红旗、连对自动解除加练或降档提醒）。',
+            outcome:
+              '反复卡壳的硬骨头自动浮出水面，真正攻克的卡片自动清理旧警示标旗，大幅减少手动维护标签的心智负担。',
+            how: [
+              '按需开启内置规则开关（涉及个人旗标的 R1–R4 默认关闭，绝不未经允许覆盖你的手动标记）。',
+              '微调每条规则的连续触发次数（N）与目标旗色，匹配你自己的颜色习惯。',
+              '在清除硬骨头或标熟规则中勾选「要求跨越不同学习日」，防止当天误连点过早清掉红旗。',
+              '如需专属规则，点击底部「新增自定义规则」即可零代码创建最多 5 条个人规则。',
+            ],
+            tips: [
+              '刷卡撤回上一题时，该步触发的自动标旗或熟练度变更会自动原子回滚。',
+              '同优先级组内规则互斥生效，不会来回覆盖打架。',
+            ],
+          },
+      rail: isEn
+        ? {
+            tabLabel: 'Interface & Rail',
+            what: 'Customizes where the immersive flashcard action rail docks (Left, Right, Top Sticky, Bottom Sticky), its visual style (including Square/Circle minimal icon strips), visibility, and order.',
+            outcome:
+              'Keeps your most-used actions (Flag, Star, Notes, Mastery Ring, Edit) right under your thumb or pointer while hiding clutter into "More" or off-screen.',
+            how: [
+              'Choose Dock Position (Left/Right vertical rail or Top/Bottom sticky toolbar) and pick the layout style that fits your screen.',
+              'When using Icon Strip (vertical or horizontal), switch between Square and Circle minimal icons and inspect the dual-state live preview.',
+              'Click the eye button on any action to hide/show it, and drag rows (or use ↑/↓ arrows) to reorder.',
+              'Drag the dashed divider (>-------<) up or down to decide how many actions stay pinned versus folded into "More".',
+            ],
+            tips: [
+              'Click "Pin all (0 in More)" if you prefer every visible action reachable in one click without a More button.',
+              'You can focus the dashed divider and press Up/Down/Home/End keys for keyboard-only adjustment.',
+            ],
+          }
+        : {
+            tabLabel: '界面与操作栏',
+            what: '自定义沉浸刷卡时操作栏的停靠方位（左/右/顶部吸顶/底部浮坞）、视觉形态（含极简纯图标的方形/圆形切换）、按钮显隐与排序分界。',
+            outcome:
+              '把高频动作（标旗、收藏、批注、熟练度圆环、编辑）摆在最顺手的位置，把低频功能收进「更多」或彻底隐藏，让卡片视野最大化。',
+            how: [
+              '先选「停靠方位」（左右纵轨或上下粘滞横条），再挑选当前方位最顺眼的布局样式。',
+              '选择「极简纯图标」样式后，可在下方「图标形状」一键切换方形极简或圆形极简，并直接在左侧双态预览区核对效果。',
+              '点击右侧条目上的小眼睛控制显示/隐藏，直接按住拖拽或点上下箭头调整按钮顺序。',
+              '上下拖动虚线分界条（>-------<）即可精准划定「常态直达」与「折叠到更多」的界线。',
+            ],
+            tips: [
+              '想要所有可见按钮一触即达，直接点右上角「全部常态显示 (0 折叠)」，刷卡页将自动隐去「更多」按钮。',
+              '选中虚线分界条后也可直接按键盘 ↑ / ↓ / Home / End 精细微调。',
+            ],
+          },
+    }),
     [isEn],
   );
 
@@ -1031,36 +1175,25 @@ export function DeckSettingsDialog({
             </span>
             <PageInfoButton
               data-testid="deck-settings-info-btn"
-              title={isEn ? 'Review Settings Guide' : '复习策略与间隔引擎说明'}
+              title={isEn ? 'Review Settings' : '复习设置'}
+              tabGuides={deckSettingsTabGuides}
+              activeTabKey={tab}
               summary={
                 isEn
-                  ? 'Unified flow from 1-click study presets to the active interval engine (always transparent with live dry-run previews), exam countdown, quick-next gestures, and auto-tagging.'
-                  : '从顶部的「一键场景预设」到底层的「4 选 1 间隔计算引擎」一脉相承：无论使用内置记忆曲线还是自定义公式，下方均透明展示当前实际生效的规则与 4 档实时试算间隔。'
+                  ? 'Unified flow from 1-click study presets to the active interval engine, auto-tagging rules, and customizable action rail.'
+                  : '按当前页签分模块管理复习节奏与间隔引擎、条件自动标注规则，以及沉浸刷卡操作栏布局。'
               }
               steps={
                 isEn
                   ? [
-                      'Pick a quick preset at the top — it updates the interval engine and recommended parameters together without ever harming memory history.',
-                      'Inspect the 4-in-1 Spacing Engine below: Smart Curve, Exam Cram, Long-Term Score, or Custom Formula — every engine shows its live formula/rule and real dry-run preview table.',
-                      'Click "Fork as Custom Formula" on Exam Cram or Long-Term Score to start tweaking from a working baseline instead of a blank box.',
-                      'Switch to the Auto Tagging tab to enable automatic flags after consecutive misses or effortless streaks.',
+                      'Pick a quick preset at the top or tune the 4-in-1 Spacing Engine with live dry-run previews.',
+                      'Configure automatic flagging & cleanup rules under Auto Tagging.',
+                      'Customize rail docking, style (including Square/Circle icon strips), and button order under Interface & Rail.',
                     ]
                   : [
-                      '第一步直接点选顶部「复习节奏预设」即可一键切换引擎与推荐参数，随时切换绝不损伤已有长期记忆曲线。',
-                      '第二步可在「间隔计算引擎」中 4 选 1 自由微调，下方始终透明展示当前实际生效的规则/公式与 4 档实时试算结果。',
-                      '想要微调算法时，可点击内置引擎上的「基于此公式派生自定义」，直接带着真实可用公式微调，告别空白盲写。',
-                      '「条件自动标注」页签独立控制连错标红旗、连对清旗等自动化动作，与间隔算法互不干扰。',
-                    ]
-              }
-              tips={
-                isEn
-                  ? [
-                      'Auto-tagging rules R1–R4 default to OFF so your manual flags are never overwritten unexpectedly.',
-                      'All custom formulas run in an offline sandbox clamped safely between 3 minutes and 365 days.',
-                    ]
-                  : [
-                      '涉及个人旗帜/熟练度的 R1–R4 自动标注默认关闭，且撤回评分时会自动原子回滚。',
-                      '任何公式算出的复习间隔都会被安全夹紧在 3 分钟～365 天之间。',
+                      '在「复习策略与间隔引擎」中选择预设或切换 4 选 1 间隔算法，并实时核验试算间隔。',
+                      '在「条件自动标注」中开启连错标旗或跨日连对清旗规则。',
+                      '在「界面与操作栏」中自定义停靠方位、极简纯图标形状与按钮排序。',
                     ]
               }
             />
@@ -1902,9 +2035,12 @@ export function DeckSettingsDialog({
               expandMode: effectivePreviewExpand,
             });
             const isPreviewVertRect = !isRailHorizontal && railVerticalStyle === 'compact-rect';
+            const isPreviewVertIconStrip = !isRailHorizontal && railVerticalStyle === 'icon-strip';
             const isPreviewStaggered =
               !isRailHorizontal && railVerticalStyle === 'circle-staggered';
             const isPreviewIconStrip = isRailHorizontal && railHorizontalStyle === 'icon-strip';
+            const previewIconRadiusClass =
+              railIconShape === 'circle' ? 'rounded-full' : 'rounded-[5px]';
 
             const renderPreviewCircleBtn = (id: FlashcardRailActionId, subtle = false) => {
               const Icon = RAIL_ACTION_META[id].icon;
@@ -1921,6 +2057,22 @@ export function DeckSettingsDialog({
                   <span className="max-w-[24px] truncate text-[7px] leading-none text-muted-foreground">
                     {isEn ? RAIL_ACTION_META[id].shortEn : RAIL_ACTION_META[id].shortZh}
                   </span>
+                </div>
+              );
+            };
+
+            const renderPreviewVertIconBtn = (id: FlashcardRailActionId, subtle = false) => {
+              const Icon = RAIL_ACTION_META[id].icon;
+              return (
+                <div
+                  key={id}
+                  className={cn(
+                    'inline-flex h-4 w-4 shrink-0 items-center justify-center border border-border/80 text-foreground',
+                    previewIconRadiusClass,
+                    subtle ? 'bg-surface-subtle/60 text-muted-foreground' : 'bg-surface',
+                  )}
+                >
+                  <Icon className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                 </div>
               );
             };
@@ -1949,8 +2101,10 @@ export function DeckSettingsDialog({
                 <div
                   key={id}
                   className={cn(
-                    'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border/80 text-[7.5px] leading-none text-foreground',
-                    isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                    'inline-flex h-4 shrink-0 items-center justify-center border border-border/80 text-[7.5px] leading-none text-foreground',
+                    isPreviewIconStrip
+                      ? cn('w-4 px-0', previewIconRadiusClass)
+                      : 'gap-0.5 rounded px-1',
                     subtle ? 'bg-surface-subtle/60 text-muted-foreground' : 'bg-surface',
                   )}
                 >
@@ -1964,7 +2118,21 @@ export function DeckSettingsDialog({
               );
             };
 
-            const renderPreviewUndo = (mode: 'vertical-circle' | 'vertical-rect' | 'horizontal-rect') => {
+            const renderPreviewUndo = (
+              mode: 'vertical-circle' | 'vertical-rect' | 'vertical-icon-strip' | 'horizontal-rect',
+            ) => {
+              if (mode === 'vertical-icon-strip') {
+                return (
+                  <div
+                    className={cn(
+                      'mt-1 inline-flex h-4 w-4 shrink-0 items-center justify-center border border-border/80 bg-surface text-muted-foreground',
+                      previewIconRadiusClass,
+                    )}
+                  >
+                    <RotateCcw className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                  </div>
+                );
+              }
               if (mode === 'vertical-rect') {
                 return (
                   <div className="mt-1 inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-border/80 bg-surface px-1 text-[7.5px] leading-none text-muted-foreground">
@@ -1977,8 +2145,10 @@ export function DeckSettingsDialog({
                 return (
                   <div
                     className={cn(
-                      'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border/80 bg-surface text-[7.5px] leading-none text-muted-foreground',
-                      isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                      'inline-flex h-4 shrink-0 items-center justify-center border border-border/80 bg-surface text-[7.5px] leading-none text-muted-foreground',
+                      isPreviewIconStrip
+                        ? cn('w-4 px-0', previewIconRadiusClass)
+                        : 'gap-0.5 rounded px-1',
                     )}
                   >
                     <RotateCcw className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
@@ -2002,9 +2172,11 @@ export function DeckSettingsDialog({
               const isExpanded = mode === 'expanded';
               const splitInfo = isExpanded ? expandedSplit : collapsedSplit;
               const isEmpty = railBuckets.pinned.length === 0 && railBuckets.more.length === 0;
-              const renderVertItem = isPreviewVertRect
-                ? renderPreviewVertRectBtn
-                : renderPreviewCircleBtn;
+              const renderVertItem = isPreviewVertIconStrip
+                ? renderPreviewVertIconBtn
+                : isPreviewVertRect
+                  ? renderPreviewVertRectBtn
+                  : renderPreviewCircleBtn;
 
               const miniCardSkeleton = (
                 <div
@@ -2068,8 +2240,10 @@ export function DeckSettingsDialog({
                         {!splitInfo.splitFromPinned && (
                           <div
                             className={cn(
-                              'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
-                              isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                              'inline-flex h-4 shrink-0 items-center justify-center border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
+                              isPreviewIconStrip
+                                ? cn('w-4 px-0', previewIconRadiusClass)
+                                : 'gap-0.5 rounded px-1',
                             )}
                           >
                             <ChevronUp className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -2084,8 +2258,10 @@ export function DeckSettingsDialog({
                       {railBuckets.more.length > 0 && !isExpanded && (
                         <div
                           className={cn(
-                            'inline-flex h-4 shrink-0 items-center justify-center rounded border border-primary/40 bg-primary-soft/50 text-[7.5px] font-medium leading-none text-primary',
-                            isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                            'inline-flex h-4 shrink-0 items-center justify-center border border-primary/40 bg-primary-soft/50 text-[7.5px] font-medium leading-none text-primary',
+                            isPreviewIconStrip
+                              ? cn('w-4 px-0', previewIconRadiusClass)
+                              : 'gap-0.5 rounded px-1',
                           )}
                         >
                           <MoreHorizontal className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -2097,8 +2273,10 @@ export function DeckSettingsDialog({
                           {railBuckets.more.map((id) => renderPreviewHorizRectBtn(id, true))}
                           <div
                             className={cn(
-                              'inline-flex h-4 shrink-0 items-center justify-center rounded border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
-                              isPreviewIconStrip ? 'w-4 px-0' : 'gap-0.5 px-1',
+                              'inline-flex h-4 shrink-0 items-center justify-center border border-border-strong bg-surface-subtle text-[7.5px] leading-none text-muted-foreground',
+                              isPreviewIconStrip
+                                ? cn('w-4 px-0', previewIconRadiusClass)
+                                : 'gap-0.5 rounded px-1',
                             )}
                           >
                             <ChevronLeft className="h-2.5 w-2.5" strokeWidth={1.75} />
@@ -2154,7 +2332,16 @@ export function DeckSettingsDialog({
                     <div className="flex flex-col items-center gap-0.5">
                       {railBuckets.pinned.map((id) => renderVertItem(id))}
                       {railBuckets.more.length > 0 && !isExpanded && (
-                        isPreviewVertRect ? (
+                        isPreviewVertIconStrip ? (
+                          <div
+                            className={cn(
+                              'inline-flex h-4 w-4 shrink-0 items-center justify-center border border-primary/40 bg-primary-soft/50 text-primary',
+                              previewIconRadiusClass,
+                            )}
+                          >
+                            <MoreHorizontal className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                          </div>
+                        ) : isPreviewVertRect ? (
                           <div className="inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-primary/40 bg-primary-soft/50 px-1 text-[7.5px] font-medium leading-none text-primary">
                             <MoreHorizontal className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                             <span>{isEn ? 'More' : '更多'}</span>
@@ -2173,7 +2360,16 @@ export function DeckSettingsDialog({
                       {railBuckets.more.length > 0 && isExpanded && (
                         <>
                           {railBuckets.more.map((id) => renderVertItem(id, true))}
-                          {isPreviewVertRect ? (
+                          {isPreviewVertIconStrip ? (
+                            <div
+                              className={cn(
+                                'inline-flex h-4 w-4 shrink-0 items-center justify-center border border-border-strong bg-surface-subtle text-muted-foreground',
+                                previewIconRadiusClass,
+                              )}
+                            >
+                              <ChevronUp className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                            </div>
+                          ) : isPreviewVertRect ? (
                             <div className="inline-flex h-4 w-[48px] shrink-0 items-center justify-start gap-1 rounded border border-border-strong bg-surface-subtle px-1 text-[7.5px] leading-none text-muted-foreground">
                               <ChevronUp className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
                               <span>{isEn ? 'Fold' : '收起'}</span>
@@ -2192,7 +2388,13 @@ export function DeckSettingsDialog({
                       )}
                     </div>
                   )}
-                  {renderPreviewUndo(isPreviewVertRect ? 'vertical-rect' : 'vertical-circle')}
+                  {renderPreviewUndo(
+                    isPreviewVertIconStrip
+                      ? 'vertical-icon-strip'
+                      : isPreviewVertRect
+                        ? 'vertical-rect'
+                        : 'vertical-circle',
+                  )}
                 </div>
               );
 
@@ -2204,6 +2406,7 @@ export function DeckSettingsDialog({
                   data-dock-position={railDockPosition}
                   data-expand-mode={effectivePreviewExpand}
                   data-rail-style={activePreviewStyle}
+                  data-rail-icon-shape={railIconShape}
                   className="flex flex-col rounded-lg border border-border/80 bg-surface px-2 py-1.5 gap-1.5"
                 >
                   <span className="text-center text-[10px] font-medium text-muted-foreground">
@@ -2386,6 +2589,31 @@ export function DeckSettingsDialog({
                       />
                     )}
                   </div>
+
+                  {/* Contextual Progressive Disclosure: Icon Shape (Square vs Circle) when Minimal Icon Strip is active */}
+                  {isActiveStyleIconStrip && (
+                    <div
+                      data-testid="rail-icon-shape-control"
+                      className="flex flex-wrap items-center gap-2 pt-0.5"
+                    >
+                      <span className="text-[11px] font-medium text-foreground whitespace-nowrap">
+                        {isEn ? 'Icon Shape' : '图标形状'}
+                      </span>
+                      <SegmentedControl<FlashcardRailIconShape>
+                        size="xs"
+                        items={iconShapeOptions}
+                        value={railIconShape}
+                        onChange={(nextShape) =>
+                          commitRailLayout({
+                            ...railLayout,
+                            iconShape: nextShape,
+                          })
+                        }
+                        ariaLabel={isEn ? 'Minimal icon shape' : '极简图标形状'}
+                        data-testid="rail-icon-shape-segmented"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-[296px_minmax(0,1fr)] items-start">
@@ -2429,6 +2657,16 @@ export function DeckSettingsDialog({
                         {isEn
                           ? 'Honeycomb half-pitch interlock nests Column 2 circles cleanly into Column 1 gaps with zero hairlines.'
                           : '第二列下移半节距嵌入第一列凹谷，零发丝线更省横宽，短卡视觉最匀称。'}
+                      </p>
+                    ) : railVerticalStyle === 'icon-strip' ? (
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {railIconShape === 'circle'
+                          ? isEn
+                            ? 'Ultra-slim circular icon-only column (36×36px) with zero text labels, zero hairlines, and full hover tooltips.'
+                            : '超窄圆形纯图标纵列（36×36px），零文字零发丝线，悬停即现完整提示，把视野全留给卡片。'
+                          : isEn
+                            ? 'Ultra-slim rounded-square icon-only column (36×36px) with zero text labels, zero hairlines, and full hover tooltips.'
+                            : '超窄方形纯图标纵列（36×36px），零文字零发丝线，悬停即现完整提示，利落节制。'}
                       </p>
                     ) : railVerticalStyle === 'compact-rect' ? (
                       <p className="text-[10.5px] leading-snug text-muted-foreground">

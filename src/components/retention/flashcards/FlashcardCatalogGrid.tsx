@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertCircle,
   AlertTriangle,
   ArrowUpDown,
   BookOpen,
-  Brackets,
   CheckCircle2,
+  CircleDashed,
   CircleDot,
+  FileQuestion,
   Flag,
   Layers,
   LayoutGrid,
   PenLine,
   Play,
+  RefreshCw,
   Star,
 } from 'lucide-react';
 import type { CompiledCourse, ImportanceTier, MasteryStatus } from '@schema/index';
@@ -26,17 +27,40 @@ import { FLAG_META } from '@/lib/flags';
 import {
   extractFlashcardFrontExcerpt,
   formatCardDueSummary,
-  isPersonalFlashcard,
   sortCatalogFlashcards,
   type FlashcardCatalogSortMode,
 } from '@/lib/flashcard-preview';
+import {
+  formatFlashcardFooterTelemetry,
+  resolveFlashcardHealthBadgeMeta,
+  resolveFlashcardTypeBadgeMeta,
+  type FlashcardHealthIconKey,
+  type FlashcardTypeIconKey,
+} from '@/lib/flashcard-tag-semantics';
 import type { UiLocale } from '@/lib/i18n';
-import { MASTERY_STATUS_META, masteryToScore } from '@/lib/mastery';
 import { useListView } from '@/hooks/useListView';
 import { Button } from '@/components/ui/button';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { UnifiedSelect } from '@/components/ui/unified-select';
 import { cn } from '@/lib/utils';
+
+const HEALTH_BADGE_ICONS: Record<
+  FlashcardHealthIconKey,
+  typeof AlertTriangle
+> = {
+  'alert-triangle': AlertTriangle,
+  'circle-dot': CircleDot,
+  'check-circle-2': CheckCircle2,
+  'refresh-cw': RefreshCw,
+  'circle-dashed': CircleDashed,
+};
+
+const TYPE_BADGE_ICONS: Record<FlashcardTypeIconKey, typeof BookOpen> = {
+  'book-open': BookOpen,
+  layers: Layers,
+  'file-question': FileQuestion,
+  'pen-line': PenLine,
+};
 
 export interface FlashcardCatalogGridProps {
   cards: readonly StoredFsrsCard[];
@@ -252,39 +276,31 @@ export function FlashcardCatalogGrid({
           const tierMeta = tier ? IMPORTANCE_TIER_META[tier] : null;
           const tierStyle = tier ? IMPORTANCE_CARD_STYLE[tier] : null;
           const masteryStatus = card.conceptId ? getConceptStatus(card.conceptId) : null;
-          const masteryLevel = masteryStatus ? masteryToScore(masteryStatus) : 0;
-          const isPersonal = isPersonalFlashcard(card);
-          const isLeech = Boolean(card.leechFlagged || card.lapses >= leechThreshold);
+          const healthMeta = resolveFlashcardHealthBadgeMeta({
+            lapses: card.lapses,
+            reps: card.reps,
+            leechFlagged: card.leechFlagged,
+            leechThreshold,
+            masteryStatus,
+            isEn,
+          });
+          const typeMeta = resolveFlashcardTypeBadgeMeta({ card, isEn });
+          const HealthIcon = HEALTH_BADGE_ICONS[healthMeta.iconKey];
+          const TypeIcon = TYPE_BADGE_ICONS[typeMeta.iconKey];
           const dueSummary = formatCardDueSummary(card, nowMs, isEn);
+          const footerTelemetry = formatFlashcardFooterTelemetry({
+            reps: card.reps,
+            lapses: card.lapses,
+            isLeech: healthMeta.tier === 'leech',
+            dueLabel: dueSummary.label,
+            isEn,
+          });
           const frontExcerpt = extractFlashcardFrontExcerpt(card);
           const flagColor = card.flagColor ?? null;
           const flagMeta = flagColor ? FLAG_META[flagColor] : null;
           const flagTooltip = flagColor
             ? formatStudyColorTooltip('flag', flagColor, colorLegends, locale)
             : undefined;
-
-          const TypeIcon = isPersonal
-            ? PenLine
-            : card.cardType === 'question'
-              ? AlertCircle
-              : card.cardType === 'cloze'
-                ? Brackets
-                : BookOpen;
-          const typeLabel = isPersonal
-            ? isEn
-              ? 'Personal'
-              : '个人'
-            : card.cardType === 'question'
-              ? isEn
-                ? 'Mistake'
-                : '错题'
-              : card.cardType === 'cloze'
-                ? isEn
-                  ? 'Cloze'
-                  : '挖空'
-                : isEn
-                  ? 'Concept'
-                  : '概念';
 
           return (
             <article
@@ -312,13 +328,26 @@ export function FlashcardCatalogGrid({
               }
             >
               <div className="flex flex-1 flex-col p-3.5 space-y-2.5">
-                {/* Row 1: Slot 1 (Top-Left: Objective Identity) | Slot 2 (Top-Right: Personal Marks ONLY) */}
-                <div className="flex items-center justify-between gap-2 min-h-[22px]">
-                  {/* Slot 1: Objective Importance + Type */}
+                {/* Row 1: Slot 1 (Top-Left: [1. Mastery/Health] [2. Tier S-D] [3. Color-Coded Type]) | Slot 2 (Top-Right: Personal Marks ONLY) */}
+                <div className="flex items-start justify-between gap-2 min-h-[22px]">
+                  {/* Slot 1: Strict Learner-First Priority Hierarchy */}
                   <div
                     data-testid={`flashcard-slot-identity-${card.id}`}
-                    className="flex min-w-0 items-center gap-1.5"
+                    className="flex min-w-0 flex-wrap items-center gap-1.5"
                   >
+                    <span
+                      data-testid={`flashcard-health-badge-${card.id}`}
+                      data-health-tier={healthMeta.tier}
+                      data-visual-tier={healthMeta.visualTier}
+                      title={healthMeta.title}
+                      className={cn(
+                        'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap tabular-nums',
+                        healthMeta.badgeClass,
+                      )}
+                    >
+                      <HealthIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{healthMeta.label}</span>
+                    </span>
                     {tier && tierMeta && tierStyle && (
                       <span
                         title={
@@ -327,7 +356,7 @@ export function FlashcardCatalogGrid({
                             : `重要度 ${tier} 级（${importance?.score ?? 0}/100 · ${tierMeta.labelZh}）`
                         }
                         className={cn(
-                          'inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
+                          'inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-bold leading-none tabular-nums',
                           tierStyle.badgeClass,
                         )}
                       >
@@ -335,15 +364,16 @@ export function FlashcardCatalogGrid({
                       </span>
                     )}
                     <span
+                      data-testid={`flashcard-type-badge-${card.id}`}
+                      data-card-type-taxonomy={typeMeta.typeKey}
+                      title={typeMeta.title}
                       className={cn(
-                        'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10.5px] font-medium',
-                        isPersonal
-                          ? 'border-primary/30 bg-primary-soft/45 text-primary'
-                          : 'border-border bg-surface-subtle/60 text-muted-foreground',
+                        'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10.5px] leading-none whitespace-nowrap',
+                        typeMeta.badgeClass,
                       )}
                     >
                       <TypeIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                      <span>{typeLabel}</span>
+                      <span>{typeMeta.label}</span>
                     </span>
                   </div>
 
@@ -394,58 +424,17 @@ export function FlashcardCatalogGrid({
                   {frontExcerpt}
                 </p>
 
-                {/* Slot 4: Hairline Footer (Left: Learning Health State + Schedule | Right: Single Play Action) */}
+                {/* Slot 4: Clean L4 Borderless Telemetry Footer + Single Play Action (Zero duplicate health pill!) */}
                 <div className="flex items-center justify-between gap-2 border-t border-border/75 pt-2 text-[10.5px]">
                   <div
                     data-testid={`flashcard-slot-health-${card.id}`}
                     className="flex min-w-0 items-center gap-1.5 tabular-nums"
                   >
-                    {isLeech ? (
-                      <span
-                        title={
-                          isEn
-                            ? `Frequent lapses · forgotten ${card.lapses} times`
-                            : `高频易忘硬骨头 · 累计遗忘 ${card.lapses} 次`
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sem-core/30 bg-sem-core-soft/65 px-1.5 py-0.5 font-medium text-sem-core"
-                      >
-                        <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        <span>
-                          {isEn ? `Lapses ×${card.lapses}` : `易忘 ×${card.lapses}`}
-                        </span>
-                      </span>
-                    ) : masteryLevel >= 4 && masteryStatus ? (
-                      <span
-                        title={
-                          isEn
-                            ? `Mastered (${masteryLevel}/5)`
-                            : `已掌握 · ${MASTERY_STATUS_META[masteryStatus].compactBadgeLabel}`
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sem-ok/30 bg-sem-ok-soft/65 px-1.5 py-0.5 font-medium text-sem-ok"
-                      >
-                        <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        <span>{isEn ? `Solid ${masteryLevel}/5` : `已掌握 ${masteryLevel}/5`}</span>
-                      </span>
-                    ) : masteryLevel >= 1 && masteryStatus ? (
-                      <span
-                        title={
-                          isEn
-                            ? `Weak mastery (${masteryLevel}/5)`
-                            : `薄弱待巩固 · ${MASTERY_STATUS_META[masteryStatus].compactBadgeLabel}`
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sem-warn/35 bg-sem-warn-soft/65 px-1.5 py-0.5 font-medium text-sem-warn"
-                      >
-                        <CircleDot className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        <span>{isEn ? `Weak ${masteryLevel}/5` : `薄弱 ${masteryLevel}/5`}</span>
-                      </span>
-                    ) : (
-                      <span className="shrink-0 text-muted-foreground/80">
-                        {isEn ? 'Unrated' : '未评'}
-                      </span>
-                    )}
-
-                    <span className="truncate font-mono text-[10px] text-muted-foreground">
-                      {dueSummary.label}
+                    <span
+                      title={dueSummary.label}
+                      className="truncate font-mono text-[10.5px] text-muted-foreground"
+                    >
+                      {footerTelemetry}
                     </span>
                   </div>
 

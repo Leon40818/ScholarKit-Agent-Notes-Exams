@@ -17,7 +17,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AssessmentType, CompiledQuestion, DifficultyBand, MasteryStatus } from '@schema/index';
+import type {
+  AssessmentType,
+  CompiledQuestion,
+  DifficultyBand,
+  MasteryStatus,
+  QuestionType,
+} from '@schema/index';
 import {
   DIFFICULTY_BAND_META,
   DIFFICULTY_BAND_ORDER,
@@ -41,7 +47,10 @@ import { FilterCheckbox } from '@/components/ui/filter-checkbox';
 import { InlineCollapsibleFilterBar } from '@/components/ui/inline-collapsible-filter-bar';
 import { ListPaginationBar } from '@/components/ui/list-pagination-bar';
 import { MasteryRatingStrip } from '@/components/ui/mastery-rating-strip';
-import { PageInfoButton } from '@/components/ui/page-info-button';
+import {
+  PageInfoButton,
+  type TabScopedInfoGuide,
+} from '@/components/ui/page-info-button';
 import { PageSheet } from '@/components/ui/page-sheet';
 import { StudyFocusTimerBadge } from '@/components/ui/study-focus-timer-badge';
 import {
@@ -117,6 +126,66 @@ function getWeakReasonLabel(reason: WeakConceptReason, locale: UiLocale): string
       return locale === 'en' ? 'Low Mastery' : '低熟练度';
     case 'unresolved_wrong':
       return locale === 'en' ? 'Wrong Item Link' : '错题关联';
+  }
+}
+
+/**
+ * L3 Secondary low-saturation distinct hues for question-type taxonomy badges
+ * (strictly quieter than L1 coral/rose & L2 amber so urgency always leads Top-Left Index 0).
+ */
+function getQuestionTypeBadgeMeta(
+  type: QuestionType,
+  locale: UiLocale,
+): { label: string; className: string } {
+  switch (type) {
+    case 'single_choice':
+      return {
+        label: locale === 'en' ? 'Single Choice' : '单选',
+        className:
+          'border-indigo-500/25 bg-indigo-500/8 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-400/12 dark:text-indigo-300',
+      };
+    case 'multi_choice':
+      return {
+        label: locale === 'en' ? 'Multi Choice' : '多选',
+        className:
+          'border-violet-500/25 bg-violet-500/8 text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/12 dark:text-violet-300',
+      };
+    case 'roman_combo':
+      return {
+        label: locale === 'en' ? 'Combo Choice' : '组合选',
+        className:
+          'border-violet-500/25 bg-violet-500/8 text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/12 dark:text-violet-300',
+      };
+    case 'true_false':
+      return {
+        label: locale === 'en' ? 'True / False' : '判断',
+        className:
+          'border-sky-500/25 bg-sky-500/8 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/12 dark:text-sky-300',
+      };
+    case 'fill_blank':
+      return {
+        label: locale === 'en' ? 'Fill Blank' : '填空',
+        className:
+          'border-teal-500/25 bg-teal-500/8 text-teal-700 dark:border-teal-400/30 dark:bg-teal-400/12 dark:text-teal-300',
+      };
+    case 'code_trace':
+      return {
+        label: locale === 'en' ? 'Code Trace' : '代码追踪',
+        className:
+          'border-cyan-500/25 bg-cyan-500/8 text-cyan-700 dark:border-cyan-400/30 dark:bg-cyan-400/12 dark:text-cyan-300',
+      };
+    case 'short_answer':
+      return {
+        label: locale === 'en' ? 'Short Answer' : '简答',
+        className:
+          'border-orange-500/25 bg-orange-500/8 text-orange-700 dark:border-orange-400/30 dark:bg-orange-400/12 dark:text-orange-300',
+      };
+    case 'composite':
+      return {
+        label: locale === 'en' ? 'Composite' : '综合大题',
+        className:
+          'border-fuchsia-500/25 bg-fuchsia-500/8 text-fuchsia-700 dark:border-fuchsia-400/30 dark:bg-fuchsia-400/12 dark:text-fuchsia-300',
+      };
   }
 }
 
@@ -495,6 +564,72 @@ export function ErrorNotebook() {
     });
   };
 
+  const errorNotebookTabGuides = useMemo<Record<NotebookTab, TabScopedInfoGuide>>(
+    () =>
+      locale === 'en'
+        ? {
+            errors: {
+              tabLabel: 'Wrong Items',
+              what: 'Gathers every missed or low-confidence ("guessed") question from mock exams and drills, keeping resolved items archived at the bottom.',
+              outcome:
+                'Turns scattered mistakes into a clear zero-out checklist so repeat errors and fragile lucky guesses are systematically eliminated before exam day.',
+              how: [
+                'Filter by date, difficulty band, or assessment type and sort by "Most missed first" to lock onto repeat pitfalls.',
+                'Click "Retry" on any card to practice and verify the explanation inside the side drawer without losing your scroll position.',
+                'Mark mastered questions resolved, or launch an interleaved drill / AI variant quiz directly from the top-right buttons.',
+              ],
+              tips: [
+                'High-frequency mistakes ("Repeat Miss ×N") and guessed items are anchored at the top-left of every card for instant scanning.',
+              ],
+            },
+            weak_concepts: {
+              tabLabel: 'Weak Concepts',
+              what: 'Fuses low mastery ratings, unresolved wrong items, AI-identified misconceptions, and repeated tutor questions into one severity-ranked weakness ledger.',
+              outcome:
+                'Pinpoints the highest-leverage conceptual gaps so your limited pre-exam study time goes straight to concepts that move your score the most.',
+              how: [
+                'Filter by weakness cause (AI Misconception, Wrong Item Link, Repeated Questions, or Low Mastery) or recency.',
+                'Update 1–5 mastery ratings directly on each card, open the concept card in the drawer, or launch AI Targeted Coaching.',
+                'Click "Targeted Flashcard Drill" in the top-right to send all matching weak concepts straight into a focused recall session.',
+              ],
+              tips: [
+                'Click "Mark Resolved" on a concept card once the underlying confusion is cleared to keep your active queue crisp.',
+              ],
+            },
+          }
+        : {
+            errors: {
+              tabLabel: '错题本',
+              what: '自动汇总历次练习与模拟考中答错或标记「蒙对/犹豫」的未攻克题目，并在底部保留已攻克归档。',
+              outcome:
+                '把零散错题聚合成可逐题清零的靶向清单，帮你彻底消除同一坑位反复丢分和“蒙对虚高”隐患。',
+              how: [
+                '通过顶部无边界筛选栏按时间、难度档与考察类型收窄范围，切到「错题次数最多」优先锁定高频顽固错题。',
+                '点击单题右侧「去重做」在侧边抽屉就地演练与核对参考解析，无需跳离当前列表位。',
+                '确认彻底掌握后点「标为已攻克」归档，或点右上角一键打包重刷 / 让 AI 生成变式补题。',
+              ],
+              tips: [
+                '每张错题卡左上首位优先显示「高频错 ×N / 未攻克 / 蒙对」紧急状态，紧随其后为彩色题型标签，一眼分辨优先级。',
+              ],
+            },
+            weak_concepts: {
+              tabLabel: '薄弱知识点本',
+              what: '融合低熟练度自评、未攻克错题关联、AI 盲区记忆与高频追问，按综合严重度自动排列全课薄弱知识点。',
+              outcome:
+                '一眼锁定考前最值得优先补洞的核心概念，把有限复习时间精准投入提分杠杆最高的盲区。',
+              how: [
+                '使用筛选栏按薄弱归因（AI 盲区、错题关联、高频追问、低熟练度）或触发时间收窄目标队列。',
+                '直接在卡片右上角更新 1–5 分熟练度，或点击「查看知识卡」「AI 靶向攻克」深入拆解误区。',
+                '点击右上角「定向闪卡强化」将当前筛选出的薄弱知识点一键送入沉浸闪卡集中抽背。',
+              ],
+              tips: [
+                '彻底攻克某个薄弱点后可点击「标为已攻克」清除薄弱信号，保持待补洞清单清爽聚焦。',
+              ],
+            },
+          },
+    [locale],
+  );
+
   return (
     <>
       <SupportiveExitDialog
@@ -508,7 +643,9 @@ export function ErrorNotebook() {
         onConfirmExit={() => navigate({ view: 'dashboard' })}
       />
       <PageSheet className="mb-12">
-      <div className="space-y-5">
+      {/* Cohesive Top Intake Control Flow: Header -> Tabs -> Borderless Filter Bar -> List */}
+      <div data-testid="errors-intake-flow" className="space-y-3">
+      <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-sem-core">
@@ -554,6 +691,8 @@ export function ErrorNotebook() {
             <PageInfoButton
               data-testid="errors-info-btn"
               title={t('errors.title')}
+              tabGuides={errorNotebookTabGuides}
+              activeTabKey={activeTab}
               summary={
                 locale === 'en'
                   ? 'Aggregates missed or low-confidence exam questions alongside weak concepts derived from mastery ratings, mistakes, and AI tutor insights.'
@@ -698,7 +837,7 @@ export function ErrorNotebook() {
             )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {(() => {
               const hasErrorTaxonomy =
                 availableAssessTypes.length > 0 ||
@@ -1014,25 +1153,70 @@ export function ErrorNotebook() {
                         className="rounded-xl border border-border/75 border-l-[3px] border-l-sem-core bg-surface px-4 py-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-semibold text-primary">
+                          {/* 5-Tier Header: [Index 0: L1/L2 Urgency Status] -> [Index 1/2: L3 Tinted Question Type] -> [L4 Borderless Metadata] */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.wrongCount >= 2 ? (
+                              <span
+                                data-testid={`error-urgency-badge-${item.id}`}
+                                className="inline-flex h-5 items-center gap-1 rounded-full border border-sem-core/45 bg-sem-core/15 px-2 text-[11px] font-semibold text-sem-core tabular-nums"
+                              >
+                                <AlertOctagon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {locale === 'en'
+                                  ? `Repeat Miss ×${item.wrongCount}`
+                                  : `高频错 ×${item.wrongCount}`}
+                              </span>
+                            ) : item.wrongCount === 1 ? (
+                              <span
+                                data-testid={`error-urgency-badge-${item.id}`}
+                                className="inline-flex h-5 items-center gap-1 rounded-full border border-sem-core/40 bg-sem-core-soft/75 px-2 text-[11px] font-semibold text-sem-core tabular-nums"
+                              >
+                                <AlertOctagon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {locale === 'en' ? 'Unresolved · 1×' : '未攻克 · 错 1 次'}
+                              </span>
+                            ) : null}
+                            {item.lowConfidenceCount > 0 && (
+                              <span
+                                data-testid={`error-guess-badge-${item.id}`}
+                                className="inline-flex h-5 items-center gap-1 rounded-full border border-sem-warn/45 bg-sem-warn-soft/80 px-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 tabular-nums"
+                              >
+                                <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {locale === 'en'
+                                  ? `Guessed ×${item.lowConfidenceCount}`
+                                  : `蒙对 ×${item.lowConfidenceCount}`}
+                              </span>
+                            )}
+                            {item.wrongCount === 0 && item.lowConfidenceCount === 0 && (
+                              <span
+                                data-testid={`error-urgency-badge-${item.id}`}
+                                className="inline-flex h-5 items-center gap-1 rounded-full border border-sem-core/35 bg-sem-core-soft/60 px-2 text-[11px] font-semibold text-sem-core"
+                              >
+                                {locale === 'en' ? 'Unresolved' : '未攻克'}
+                              </span>
+                            )}
+                            {(() => {
+                              const qTypeMeta = getQuestionTypeBadgeMeta(
+                                entry.question.type,
+                                locale,
+                              );
+                              return (
+                                <span
+                                  data-testid={`error-qtype-badge-${item.id}`}
+                                  className={cn(
+                                    'inline-flex h-5 items-center rounded-md border px-1.5 text-[10.5px] font-medium',
+                                    qTypeMeta.className,
+                                  )}
+                                >
+                                  {qTypeMeta.label}
+                                </span>
+                              );
+                            })()}
+                            <span className="ml-0.5 font-mono text-[11px] font-medium text-muted-foreground">
                               {entry.question.id.toUpperCase()}
                             </span>
+                            <span aria-hidden="true" className="text-border-strong text-xs">
+                              ·
+                            </span>
                             <span className="text-xs text-muted-foreground">{entry.examTitle}</span>
-                            {item.wrongCount > 0 && (
-                              <Badge variant="core">
-                                {locale === 'en'
-                                  ? `Missed ${item.wrongCount}×`
-                                  : `答错 ${item.wrongCount} 次`}
-                              </Badge>
-                            )}
-                            {item.lowConfidenceCount > 0 && (
-                              <Badge variant="warn">
-                                {locale === 'en'
-                                  ? `Guessed / Unsure ${item.lowConfidenceCount}×`
-                                  : `蒙对/犹豫 ${item.lowConfidenceCount} 次`}
-                              </Badge>
-                            )}
                             {relDate && (
                               <span
                                 title={
@@ -1043,9 +1227,10 @@ export function ErrorNotebook() {
                                       : `最近出错：${relDate.full} · 首次出错：${formatShortRelativeDate(item.firstTriggeredAt, locale)?.full ?? ''}`
                                     : relDate.full
                                 }
-                                className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
                               >
-                                <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                                <span aria-hidden="true" className="text-border-strong">·</span>
+                                <Clock className="h-3 w-3 shrink-0 opacity-70" strokeWidth={1.75} />
                                 {relDate.short}
                               </span>
                             )}
@@ -1186,7 +1371,7 @@ export function ErrorNotebook() {
 
       {/* TAB 2: Weak Concepts Notebook */}
       {activeTab === 'weak_concepts' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {weakAggregation.totalCount > 0 && (() => {
             const weakDateActive = isDateRangeActive(weakDateFilter);
             const totalWeakFacets = selectedReasons.length + (weakDateActive ? 1 : 0);
@@ -1434,9 +1619,16 @@ export function ErrorNotebook() {
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2.5">
                           <div className="min-w-0 flex-1 space-y-1.5">
+                            {/* 5-Tier Header: [Index 0: L1/L2 Severity + Causes] -> [Index 2: L3 Tinted Module] -> [L4 Borderless Time] */}
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant="neutral">{moduleLabel}</Badge>
-                              <span className="inline-flex items-center rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[10.5px] font-semibold text-foreground tabular-nums">
+                              <span
+                                className={cn(
+                                  'inline-flex h-5 items-center rounded-full border px-2 font-mono text-[10.5px] font-semibold tabular-nums',
+                                  entry.severityScore >= 60
+                                    ? 'border-sem-core/45 bg-sem-core/15 text-sem-core'
+                                    : 'border-sem-warn/45 bg-sem-warn-soft/80 text-amber-800 dark:text-amber-300',
+                                )}
+                              >
                                 {locale === 'en'
                                   ? `Severity ${entry.severityScore}`
                                   : `严重度 ${entry.severityScore}`}
@@ -1451,12 +1643,16 @@ export function ErrorNotebook() {
                                   {locale === 'en' ? 'Manual Flag' : '手动标记'}
                                 </Badge>
                               )}
+                              <span className="inline-flex h-5 items-center rounded-md border border-indigo-500/25 bg-indigo-500/8 px-1.5 text-[10.5px] font-medium text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-400/12 dark:text-indigo-300">
+                                {moduleLabel}
+                              </span>
                               {relDate && (
                                 <span
                                   title={relDate.full}
-                                  className="inline-flex items-center gap-1 rounded-md bg-surface-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                                  className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
                                 >
-                                  <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                                  <span aria-hidden="true" className="text-border-strong">·</span>
+                                  <Clock className="h-3 w-3 shrink-0 opacity-70" strokeWidth={1.75} />
                                   {relDate.short}
                                 </span>
                               )}
@@ -1595,6 +1791,7 @@ export function ErrorNotebook() {
           )}
         </div>
       )}
+      </div>
       </PageSheet>
     </>
   );

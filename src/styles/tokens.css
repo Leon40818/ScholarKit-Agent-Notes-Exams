@@ -410,6 +410,54 @@ select:not([multiple]) {
   background-color: color-mix(in oklch, var(--muted-foreground) 48%, transparent);
 }
 
+/* In-flow horizontal-only scrollers (e.g. ActivityHeatmapSvg): contain horizontal overscroll
+ * while explicitly keeping overflow-y hidden & overscroll-behavior-y auto so vertical mouse-wheel
+ * scrolling always bubbles cleanly up to the main page container. */
+.sk-scroll-x-pane {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 32%, transparent) transparent;
+}
+.sk-scroll-x-pane::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.sk-scroll-x-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sk-scroll-x-pane::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+}
+.sk-scroll-x-pane::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklch, var(--muted-foreground) 48%, transparent);
+}
+
+/* Bounded in-page tables & lists inside long scrolling pages: matches 6px thin scrollbar visuals
+ * WITHOUT overscroll-behavior: contain so reaching top/bottom smoothly chains back to main page. */
+.sk-thin-scrollbar {
+  overscroll-behavior-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 32%, transparent) transparent;
+}
+.sk-thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.sk-thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sk-thin-scrollbar::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+}
+.sk-thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklch, var(--muted-foreground) 48%, transparent);
+}
+
 /* Horizontal-only strips (UnderlineTabs, WorkflowStepper, compact toolbars) */
 .sk-no-scrollbar {
   scrollbar-width: none;

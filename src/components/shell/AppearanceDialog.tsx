@@ -51,9 +51,11 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
 import { StudyAnnotationsColorPanel } from '@/components/ui/color-legend-editor-dialog';
+import { getAppearanceTabGuides } from '@/lib/tab-info-guides';
 import { cn } from '@/lib/utils';
 
 export type AppearanceTabId = 'theme' | 'annotations' | 'typography' | 'language';
@@ -330,6 +332,7 @@ export function AppearanceDialog({
   const hasAnySeedError = Boolean(
     seedErrors.background || seedErrors.foreground || seedErrors.primary,
   );
+  const appearanceTabGuides = useMemo(() => getAppearanceTabGuides(locale), [locale]);
 
   return (
     <Dialog open={effectiveOpen} onOpenChange={handleDialogOpenChange}>
@@ -341,10 +344,18 @@ export function AppearanceDialog({
       >
         {/* Header + 4-Tab Switcher (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/50 pb-0">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Palette className="h-4 w-4 text-primary" strokeWidth={1.75} />
-            {t('appearance.title')}
-          </DialogTitle>
+          <div className="flex items-center gap-1.5">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Palette className="h-4 w-4 text-primary" strokeWidth={1.75} />
+              {t('appearance.title')}
+            </DialogTitle>
+            <PageInfoButton
+              data-testid="appearance-info-btn"
+              title={t('appearance.title')}
+              tabGuides={appearanceTabGuides}
+              activeTabKey={activeTab}
+            />
+          </div>
           <DialogDescription className="mt-1 text-xs">
             {t('appearance.subtitle')}
           </DialogDescription>

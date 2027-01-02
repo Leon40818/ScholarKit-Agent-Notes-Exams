@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -60,7 +60,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { LinearSwitch } from '@/components/ui/filter-checkbox';
+import { PageInfoButton } from '@/components/ui/page-info-button';
 import { UnderlineTabs } from '@/components/ui/underline-tabs';
+import { getAiPromptManagerTabGuides } from '@/lib/tab-info-guides';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -417,6 +419,11 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
     }
   };
 
+  const promptManagerTabGuides = useMemo(
+    () => getAiPromptManagerTabGuides(locale),
+    [locale],
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -427,14 +434,22 @@ export function AiPromptManagerDialog(props: AiPromptManagerDialogProps = {}) {
         {/* Header + 3 Tabs (C9 .sk-modal-header) */}
         <div className="sk-modal-header bg-surface-subtle/60 pb-0 space-y-2.5">
           <div>
-            <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <SlidersHorizontal className="h-4 w-4 text-primary" strokeWidth={1.75} />
-              <span>
-                {isEn
-                  ? 'AI Customization Workbench (Roles · Slash Macros · Selection Bar)'
-                  : 'AI 自定义工作台（角色与规范 · / 快捷宏 · 划词工具栏）'}
-              </span>
-            </DialogTitle>
+            <div className="flex items-center gap-1.5">
+              <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <SlidersHorizontal className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                <span>
+                  {isEn
+                    ? 'AI Customization Workbench (Roles · Slash Macros · Selection Bar)'
+                    : 'AI 自定义工作台（角色与规范 · / 快捷宏 · 划词工具栏）'}
+                </span>
+              </DialogTitle>
+              <PageInfoButton
+                data-testid="ai-prompt-manager-info-btn"
+                title={isEn ? 'AI Customization Workbench' : 'AI 自定义工作台'}
+                tabGuides={promptManagerTabGuides}
+                activeTabKey={activeTab}
+              />
+            </div>
             <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
               {isEn
                 ? 'Synced across local browser storage & mounted file backups; contains zero API keys.'
