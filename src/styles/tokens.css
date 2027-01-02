@@ -1545,6 +1545,12 @@ html[data-sidebar-resizing="true"] * {
 /* ───────────────────────────────────────────────────────────────────────────
  * T7: Compositor-Only Codex Starry Capsule Effort Slider (Zero data: URIs)
  * ─────────────────────────────────────────────────────────────────────────── */
+/* ============================================================================
+ * Codex-Style Starry Meteor Effort Slider (GPU Compositor-Only Motion)
+ * - Physics-based spring easing via CSS linear() with cubic-bezier fallback
+ * - Dual-side meteor particle flow (trailing wake + incoming stream + outer wings)
+ * - All continuous motion gated behind @media (prefers-reduced-motion: no-preference)
+ * ============================================================================ */
 @keyframes sk-codex-twinkle-a {
   0%, 100% {
     opacity: 0.35;
@@ -1561,6 +1567,114 @@ html[data-sidebar-resizing="true"] * {
     opacity: 0.25;
   }
 }
+@keyframes sk-codex-meteor-left-flow {
+  0% {
+    transform: translate3d(18px, 0, 0) scaleX(0.65);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--sk-p-alpha, 0.85);
+  }
+  72% {
+    opacity: var(--sk-p-alpha, 0.85);
+  }
+  100% {
+    transform: translate3d(calc(-1 * var(--sk-meteor-travel, 220px)), 0, 0) scaleX(1.22);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-meteor-right-flow {
+  0% {
+    transform: translate3d(var(--sk-meteor-right-travel, 160px), 0, 0) scaleX(0.7);
+    opacity: 0;
+  }
+  16% {
+    opacity: var(--sk-p-alpha, 0.72);
+  }
+  82% {
+    opacity: var(--sk-p-alpha, 0.72);
+  }
+  100% {
+    transform: translate3d(-14px, 0, 0) scaleX(1.18);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-wing-flow {
+  0% {
+    transform: translate3d(28px, 0, 0) scaleX(0.55);
+    opacity: 0;
+  }
+  16% {
+    opacity: var(--sk-p-alpha, 0.88);
+  }
+  74% {
+    opacity: var(--sk-p-alpha, 0.78);
+  }
+  100% {
+    transform: translate3d(calc(-1 * var(--sk-wing-travel, 160px)), 0, 0) scaleX(1.32);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-detent-ping {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.75);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(2.35);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-knob-snap {
+  0% {
+    transform: translate3d(0, -50%, 0) scale(1.12, 0.9);
+  }
+  55% {
+    transform: translate3d(0, -50%, 0) scale(0.96, 1.05);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0) scale(1, 1);
+  }
+}
+@keyframes sk-codex-tail-shimmer {
+  0%, 100% {
+    opacity: 0.74;
+    transform: translate3d(0, -50%, 0) scaleX(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scaleX(1.08);
+  }
+}
+
+:root {
+  /* Modern CSS linear() damped spring curve (~4.5% subtle overshoot, crisp settle) */
+  --sk-slider-spring-fallback: cubic-bezier(0.22, 1.22, 0.36, 1);
+  --sk-slider-spring: linear(
+    0, 0.012 1.2%, 0.05 2.6%, 0.21 6%, 0.56 12%, 0.855 18.5%, 1.005 24.5%,
+    1.046 29.5%, 1.042 35%, 1.016 44%, 0.996 55%, 0.995 66%, 1.001 81%, 1
+  );
+}
+
+.sk-codex-slider-track {
+  transition: transform 280ms var(--sk-slider-spring-fallback), box-shadow 220ms ease;
+  transition-timing-function: var(--sk-slider-spring), ease;
+  will-change: transform;
+}
+.sk-codex-slider-track[data-dragging="true"] {
+  transition: box-shadow 180ms ease;
+}
+.sk-codex-slider-track[data-meteor-tier="3"] {
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.16),
+    0 0 14px color-mix(in oklch, var(--primary) 26%, transparent);
+}
+.sk-codex-slider-track[data-meteor-tier="4"] {
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.18),
+    0 0 18px color-mix(in oklch, #7c3aed 38%, transparent),
+    0 0 6px color-mix(in oklch, #38bdf8 30%, transparent);
+}
 
 .sk-codex-slider-fill {
   position: absolute;
@@ -1568,11 +1682,198 @@ html[data-sidebar-resizing="true"] * {
   border-radius: 9999px;
   overflow: hidden;
   will-change: transform;
-  transform: translate3d(calc(var(--sk-slider-pct, 0%) - 100%), 0, 0);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 340ms var(--sk-slider-spring-fallback);
+  transition-timing-function: var(--sk-slider-spring);
 }
-.sk-codex-slider-fill[data-dragging="true"] {
+.sk-codex-slider-fill[data-dragging="true"],
+.sk-codex-slider-fill[data-spring-driven="true"] {
   transition: none;
+}
+.sk-codex-slider-fill[data-keyboard-step="true"] {
+  transition: transform 135ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sk-codex-slider-knob-rail {
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  transition: transform 340ms var(--sk-slider-spring-fallback);
+  transition-timing-function: var(--sk-slider-spring);
+}
+.sk-codex-slider-knob-rail[data-dragging="true"],
+.sk-codex-slider-knob-rail[data-spring-driven="true"] {
+  transition: none;
+}
+.sk-codex-slider-knob-rail[data-keyboard-step="true"] {
+  transition: transform 135ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Comet head circular knob + directional glowing tail */
+.sk-codex-comet-tail {
+  position: absolute;
+  top: 50%;
+  right: 50%;
+  height: 68%;
+  border-radius: 9999px;
+  pointer-events: none;
+  transform-origin: right center;
+  transform: translate3d(0, -50%, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(147, 197, 253, 0.32) 38%,
+    rgba(224, 242, 254, 0.78) 78%,
+    rgba(255, 255, 255, 0.96) 100%
+  );
+  filter: blur(1.2px);
+  transition: opacity 200ms ease, width 220ms ease;
+}
+
+.sk-codex-knob-core {
+  transform: translate3d(0, -50%, 0) scale(1, 1);
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 200ms ease;
+  will-change: transform;
+}
+.sk-codex-knob-core[data-dragging="true"] {
+  transition: box-shadow 140ms ease;
+}
+
+/* Meteor streak layers inside and flanking the capsule */
+.sk-codex-meteor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 94%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 94%, transparent 100%);
+}
+
+.sk-codex-meteor-streak {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.sk-codex-meteor-streak[data-side="left"] {
+  right: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(224, 242, 254, 0.72) 38%,
+    transparent 100%
+  );
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.65);
+}
+.sk-codex-meteor-streak[data-side="left"][data-variant="cyan"] {
+  background: linear-gradient(
+    90deg,
+    rgba(186, 230, 253, 0.98) 0%,
+    rgba(56, 189, 248, 0.68) 45%,
+    transparent 100%
+  );
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.65);
+}
+.sk-codex-meteor-streak[data-side="left"][data-variant="violet"] {
+  background: linear-gradient(
+    90deg,
+    rgba(243, 232, 255, 0.96) 0%,
+    rgba(196, 181, 253, 0.72) 45%,
+    transparent 100%
+  );
+  box-shadow: 0 0 5px rgba(167, 139, 250, 0.65);
+}
+
+/* Right-side ahead particles: visible on both light & dark unfilled track backgrounds */
+.sk-codex-meteor-streak[data-side="right"] {
+  left: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--primary) 88%, #38bdf8) 0%,
+    color-mix(in oklch, var(--primary) 42%, transparent) 55%,
+    transparent 100%
+  );
+  box-shadow: 0 0 4px color-mix(in oklch, var(--primary) 45%, transparent);
+}
+.sk-codex-meteor-streak[data-side="right"][data-variant="cyan"] {
+  background: linear-gradient(
+    90deg,
+    rgba(14, 165, 233, 0.92) 0%,
+    rgba(56, 189, 248, 0.45) 55%,
+    transparent 100%
+  );
+}
+.sk-codex-meteor-streak[data-side="right"][data-variant="violet"] {
+  background: linear-gradient(
+    90deg,
+    rgba(124, 58, 237, 0.9) 0%,
+    rgba(167, 139, 250, 0.42) 55%,
+    transparent 100%
+  );
+}
+:root.dark .sk-codex-meteor-streak[data-side="right"] {
+  background: linear-gradient(
+    90deg,
+    rgba(224, 242, 254, 0.92) 0%,
+    rgba(129, 140, 248, 0.5) 55%,
+    transparent 100%
+  );
+  box-shadow: 0 0 5px rgba(129, 140, 248, 0.55);
+}
+
+/* Outer flanking wing particles (high/max tiers): float gracefully along top & bottom edges of capsule */
+.sk-codex-wing-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+.sk-codex-wing-streak {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--primary) 92%, #6366f1) 0%,
+    color-mix(in oklch, #8b5cf6 52%, transparent) 48%,
+    transparent 100%
+  );
+  box-shadow: 0 0 5px color-mix(in oklch, #7c3aed 48%, transparent);
+}
+.sk-codex-wing-streak[data-variant="cyan"] {
+  background: linear-gradient(
+    90deg,
+    rgba(14, 165, 233, 0.95) 0%,
+    rgba(56, 189, 248, 0.45) 50%,
+    transparent 100%
+  );
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.52);
+}
+:root.dark .sk-codex-wing-streak {
+  background: linear-gradient(
+    90deg,
+    rgba(241, 245, 249, 0.95) 0%,
+    rgba(167, 139, 250, 0.65) 48%,
+    transparent 100%
+  );
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.68);
+}
+
+.sk-codex-detent-ripple {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  pointer-events: none;
+  opacity: 0;
 }
 
 .sk-codex-slider-stars::before,
@@ -1593,7 +1894,7 @@ html[data-sidebar-resizing="true"] * {
     radial-gradient(circle 1.4px at 52% 28%, rgba(255, 255, 255, 0.95) 0, transparent 100%),
     radial-gradient(circle 1.1px at 73% 64%, rgba(255, 255, 255, 0.85) 0, transparent 100%),
     radial-gradient(circle 1.3px at 88% 36%, rgba(255, 255, 255, 0.9) 0, transparent 100%);
-  animation: sk-codex-twinkle-a 2.4s ease-in-out infinite;
+  opacity: 0.45;
 }
 
 .sk-codex-slider-stars[data-active="true"]::after {
@@ -1603,14 +1904,47 @@ html[data-sidebar-resizing="true"] * {
     radial-gradient(circle 1px at 64% 72%, rgba(233, 213, 255, 0.9) 0, transparent 100%),
     radial-gradient(circle 1.3px at 81% 28%, rgba(255, 255, 255, 0.92) 0, transparent 100%),
     radial-gradient(circle 1px at 94% 62%, rgba(224, 242, 254, 0.85) 0, transparent 100%);
-  animation: sk-codex-twinkle-b 3.1s ease-in-out infinite;
+  opacity: 0.42;
+}
+
+/* Opt-in continuous compositor motion only when user has no reduced-motion preference */
+@media (prefers-reduced-motion: no-preference) {
+  .sk-codex-slider-stars[data-active="true"]::before {
+    animation: sk-codex-twinkle-a 2.4s ease-in-out infinite;
+  }
+  .sk-codex-slider-stars[data-active="true"]::after {
+    animation: sk-codex-twinkle-b 3.1s ease-in-out infinite;
+  }
+  .sk-codex-meteor-streak[data-side="left"] {
+    animation: sk-codex-meteor-left-flow var(--sk-p-dur, 1.4s) linear var(--sk-p-delay, 0s) infinite;
+  }
+  .sk-codex-meteor-streak[data-side="right"] {
+    animation: sk-codex-meteor-right-flow var(--sk-p-dur, 1.5s) linear var(--sk-p-delay, 0s) infinite;
+  }
+  .sk-codex-wing-streak {
+    animation: sk-codex-wing-flow var(--sk-p-dur, 1.1s) linear var(--sk-p-delay, 0s) infinite;
+  }
+  .sk-codex-comet-tail[data-active="true"] {
+    animation: sk-codex-tail-shimmer 1.6s ease-in-out infinite;
+  }
+  .sk-codex-detent-ripple {
+    animation: sk-codex-detent-ping 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .sk-codex-knob-core[data-snapping="true"] {
+    animation: sk-codex-knob-snap 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk-codex-slider-stars[data-active="true"]::before,
-  .sk-codex-slider-stars[data-active="true"]::after {
-    animation: none !important;
-    opacity: 0.45;
+  .sk-codex-slider-track,
+  .sk-codex-slider-fill,
+  .sk-codex-slider-knob-rail,
+  .sk-codex-knob-core {
+    transition: none !important;
+  }
+  .sk-codex-meteor-streak,
+  .sk-codex-wing-streak {
+    display: none;
   }
 }
 
