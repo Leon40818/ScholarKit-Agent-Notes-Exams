@@ -536,7 +536,7 @@ test('V26-GOV-5: effort-visual-slider.tsx enforces B3 ∞ removal and V48-7 30px
 
   assert.ok(code.includes('h-[30px]'), 'effort-visual-slider.tsx must enforce 30px standard track height (+25%)');
   assert.ok(code.includes('h-[25px]'), 'effort-visual-slider.tsx must enforce 25px compact track height (+25%)');
-  assert.ok(code.includes('compact ? 19 : 22'), 'effort-visual-slider.tsx must enforce 22px/19px concentric knob sizes');
+  assert.ok(code.includes('compact ? 25 : 30'), 'effort-visual-slider.tsx must enforce flush 30px/25px full-height circular knob sizes');
   assert.ok(code.includes('min-h-[44px]'), 'effort-visual-slider.tsx must include >= 44px coarse-pointer hit area');
 });
 

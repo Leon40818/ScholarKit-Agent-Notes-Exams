@@ -376,7 +376,7 @@ test('V24-4: T7/B3 compact 2/3 starry effort slider without infinity button & Po
   );
   assert.ok(sliderSrc.includes("h-[30px]"), 'V48-7: standard track height must be 30px (+25% of 24px)');
   assert.ok(sliderSrc.includes("h-[25px]"), 'V48-7: compact track height must be 25px (+25% of 20px)');
-  assert.ok(sliderSrc.includes('compact ? 19 : 22'), 'V48-7: knob size must be 22px standard / 19px compact');
+  assert.ok(sliderSrc.includes('compact ? 25 : 30'), 'Flush concentric knob diameter must match 30px standard / 25px compact track height');
   assert.ok(sliderSrc.includes('translate3d'), 'Slider must animate via GPU compositor translate3d');
   assert.equal(sliderSrc.includes('data:image/svg+xml'), false);
 

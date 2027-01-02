@@ -1545,21 +1545,132 @@ html[data-sidebar-resizing="true"] * {
 /* ───────────────────────────────────────────────────────────────────────────
  * T7: Compositor-Only Codex Starry Capsule Effort Slider (Zero data: URIs)
  * ─────────────────────────────────────────────────────────────────────────── */
+/* ============================================================================
+ * Codex-Style Night-Sky Starfield Effort Slider (GPU Compositor-Only Motion)
+ * - Strictly inside-track circular starlight particles behind the white knob ONLY
+ * - Zero particles below Medium; denser & faster across Medium -> High -> Max
+ * - Dual-tuned Light (soft misty twilight) & Dark (deep cosmic night) gradients
+ * - Flush full-height circular knob whose center matches fill cap center & ticks
+ * - Physics-based spring easing via CSS linear() with cubic-bezier fallback
+ * - All continuous motion gated behind @media (prefers-reduced-motion: no-preference)
+ * ============================================================================ */
 @keyframes sk-codex-twinkle-a {
   0%, 100% {
-    opacity: 0.35;
+    opacity: 0.42;
   }
   50% {
-    opacity: 0.92;
+    opacity: 0.94;
   }
 }
 @keyframes sk-codex-twinkle-b {
   0%, 100% {
-    opacity: 0.85;
+    opacity: 0.88;
   }
   50% {
-    opacity: 0.25;
+    opacity: 0.32;
   }
+}
+@keyframes sk-codex-star-left-flow {
+  0% {
+    transform: translate3d(0px, 0, 0) scale(0.58);
+    opacity: 0;
+  }
+  14% {
+    opacity: var(--sk-p-alpha, 0.92);
+    transform: translate3d(-18px, 0, 0) scale(1);
+  }
+  52% {
+    opacity: calc(var(--sk-p-alpha, 0.92) * 0.72);
+    transform: translate3d(calc(-0.52 * var(--sk-star-travel, 300px)), 0, 0) scale(1.12);
+  }
+  82% {
+    opacity: var(--sk-p-alpha, 0.92);
+  }
+  100% {
+    transform: translate3d(calc(-1 * var(--sk-star-travel, 300px)), 0, 0) scale(0.55);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-detent-ping {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.75);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(2.35);
+    opacity: 0;
+  }
+}
+@keyframes sk-codex-knob-snap {
+  0% {
+    transform: translate3d(0, -50%, 0) scale(1.07, 0.94);
+  }
+  55% {
+    transform: translate3d(0, -50%, 0) scale(0.97, 1.03);
+  }
+  100% {
+    transform: translate3d(0, -50%, 0) scale(1, 1);
+  }
+}
+@keyframes sk-codex-nebula-drift {
+  0%, 100% {
+    opacity: 0.62;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 0.92;
+    transform: translate3d(-8px, 0, 0);
+  }
+}
+
+:root {
+  /* Modern CSS linear() damped spring curve (~4.5% subtle overshoot, crisp settle) */
+  --sk-slider-spring-fallback: cubic-bezier(0.22, 1.22, 0.36, 1);
+  --sk-slider-spring: linear(
+    0, 0.012 1.2%, 0.05 2.6%, 0.21 6%, 0.56 12%, 0.855 18.5%, 1.005 24.5%,
+    1.046 29.5%, 1.042 35%, 1.016 44%, 0.996 55%, 0.995 66%, 1.001 81%, 1
+  );
+
+  /* Unified deep cosmic night-sky gradients shared by Light & Dark themes for crisp starlight contrast */
+  --sk-effort-grad-0: linear-gradient(90deg, #cbd5e1 0%, #94a3b8 100%);
+  --sk-effort-grad-1: linear-gradient(90deg, #34d399 0%, #10b981 100%);
+  --sk-effort-grad-2: linear-gradient(90deg, #60a5fa 0%, #3b82f6 55%, #2563eb 100%);
+  --sk-effort-grad-3: linear-gradient(90deg, #5e9cf8 0%, #6366f1 54%, #4f46e5 100%);
+  --sk-effort-grad-4: linear-gradient(90deg, #5692f6 0%, #6663ee 44%, #6a2ed6 82%, #7c3aed 100%);
+  --sk-effort-grad-5: linear-gradient(90deg, #5595fc 0%, #6b71f8 30%, #6c3bf2 64%, #7e22ce 86%, #8b3dff 100%);
+  --sk-effort-glow-2: 0 0 10px color-mix(in oklch, #6d28d9 20%, transparent);
+  --sk-effort-glow-3: 0 0 14px color-mix(in oklch, #7c3aed 28%, transparent);
+  --sk-effort-nebula-bg:
+    radial-gradient(ellipse 42% 95% at 18% 20%, rgba(147, 197, 253, 0.42) 0%, transparent 72%),
+    radial-gradient(ellipse 48% 110% at 54% 85%, rgba(67, 56, 202, 0.46) 0%, transparent 74%),
+    radial-gradient(ellipse 44% 100% at 86% 24%, rgba(192, 132, 252, 0.42) 0%, transparent 70%),
+    linear-gradient(180deg, rgba(15, 23, 42, 0.16) 0%, transparent 38%, rgba(30, 27, 75, 0.24) 100%);
+}
+
+:root.dark {
+  /* Dark theme neutral off-state & slightly deeper outer cosmic bloom */
+  --sk-effort-grad-0: linear-gradient(90deg, #64748b 0%, #475569 100%);
+  --sk-effort-glow-2: 0 0 12px color-mix(in oklch, #6d28d9 28%, transparent);
+  --sk-effort-glow-3: 0 0 16px color-mix(in oklch, #7c3aed 38%, transparent);
+}
+
+.sk-codex-slider-shell {
+  transition: transform 280ms var(--sk-slider-spring-fallback);
+  transition-timing-function: var(--sk-slider-spring);
+  will-change: transform;
+}
+.sk-codex-slider-shell[data-dragging="true"] {
+  transition: none;
+}
+
+.sk-codex-slider-track {
+  transition: box-shadow 220ms ease;
+}
+.sk-codex-slider-track[data-meteor-tier="2"] {
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12), var(--sk-effort-glow-2);
+}
+.sk-codex-slider-track[data-meteor-tier="3"] {
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.14), var(--sk-effort-glow-3);
 }
 
 .sk-codex-slider-fill {
@@ -1568,11 +1679,97 @@ html[data-sidebar-resizing="true"] * {
   border-radius: 9999px;
   overflow: hidden;
   will-change: transform;
-  transform: translate3d(calc(var(--sk-slider-pct, 0%) - 100%), 0, 0);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 340ms var(--sk-slider-spring-fallback), opacity 160ms ease;
+  transition-timing-function: var(--sk-slider-spring), ease;
 }
-.sk-codex-slider-fill[data-dragging="true"] {
+.sk-codex-slider-fill[data-dragging="true"],
+.sk-codex-slider-fill[data-spring-driven="true"] {
+  transition: opacity 120ms ease;
+}
+.sk-codex-slider-fill[data-keyboard-step="true"] {
+  transition: transform 135ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease;
+}
+
+/* Soft nocturnal cosmic cloud depth layer inside the filled capsule */
+.sk-codex-nebula-veil {
+  position: absolute;
+  inset: 0 -16px;
+  pointer-events: none;
+  background: var(--sk-effort-nebula-bg);
+  transition: opacity 240ms ease;
+}
+
+.sk-codex-slider-knob-rail {
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  transition: transform 340ms var(--sk-slider-spring-fallback);
+  transition-timing-function: var(--sk-slider-spring);
+}
+.sk-codex-slider-knob-rail[data-dragging="true"],
+.sk-codex-slider-knob-rail[data-spring-driven="true"] {
   transition: none;
+}
+.sk-codex-slider-knob-rail[data-keyboard-step="true"] {
+  transition: transform 135ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Flush full-height pure white circular knob matching track height & corner radius */
+.sk-codex-knob-core {
+  transform: translate3d(0, -50%, 0) scale(1, 1);
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 200ms ease;
+  will-change: transform;
+}
+.sk-codex-knob-core[data-dragging="true"] {
+  transition: box-shadow 140ms ease;
+}
+
+/* Strictly inside-track starlight flow container clipped behind the circular knob */
+.sk-codex-star-layer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 94%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 94%, transparent 100%);
+}
+
+/* Circular glowing night-sky star particle */
+.sk-codex-star-dot {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  opacity: 0;
+  background: radial-gradient(circle, #ffffff 0%, rgba(255, 255, 255, 0.92) 55%, rgba(224, 242, 254, 0) 100%);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.85);
+}
+.sk-codex-star-dot[data-hero="true"] {
+  box-shadow:
+    0 0 5px rgba(255, 255, 255, 0.96),
+    0 0 9px rgba(221, 214, 254, 0.65);
+}
+.sk-codex-star-dot[data-variant="ice"] {
+  background: radial-gradient(circle, #ffffff 0%, rgba(186, 230, 253, 0.94) 60%, rgba(56, 189, 248, 0) 100%);
+  box-shadow: 0 0 4px rgba(186, 230, 253, 0.85);
+}
+.sk-codex-star-dot[data-variant="lavender"] {
+  background: radial-gradient(circle, #ffffff 0%, rgba(233, 213, 255, 0.94) 60%, rgba(167, 139, 250, 0) 100%);
+  box-shadow: 0 0 4px rgba(216, 180, 254, 0.82);
+}
+
+.sk-codex-detent-ripple {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  pointer-events: none;
+  opacity: 0;
 }
 
 .sk-codex-slider-stars::before,
@@ -1588,29 +1785,58 @@ html[data-sidebar-resizing="true"] * {
 
 .sk-codex-slider-stars[data-active="true"]::before {
   background-image:
-    radial-gradient(circle 1.3px at 14% 34%, rgba(255, 255, 255, 0.92) 0, transparent 100%),
-    radial-gradient(circle 1.1px at 31% 68%, rgba(255, 255, 255, 0.8) 0, transparent 100%),
-    radial-gradient(circle 1.4px at 52% 28%, rgba(255, 255, 255, 0.95) 0, transparent 100%),
-    radial-gradient(circle 1.1px at 73% 64%, rgba(255, 255, 255, 0.85) 0, transparent 100%),
-    radial-gradient(circle 1.3px at 88% 36%, rgba(255, 255, 255, 0.9) 0, transparent 100%);
-  animation: sk-codex-twinkle-a 2.4s ease-in-out infinite;
+    radial-gradient(circle 1.5px at 9% 38%, rgba(255, 255, 255, 0.94) 0, transparent 100%),
+    radial-gradient(circle 1.1px at 18% 70%, rgba(224, 242, 254, 0.85) 0, transparent 100%),
+    radial-gradient(circle 1.8px at 29% 28%, rgba(255, 255, 255, 0.96) 0, transparent 100%),
+    radial-gradient(circle 1.2px at 42% 66%, rgba(255, 255, 255, 0.88) 0, transparent 100%),
+    radial-gradient(circle 1.6px at 57% 34%, rgba(255, 255, 255, 0.95) 0, transparent 100%),
+    radial-gradient(circle 1.2px at 72% 72%, rgba(233, 213, 255, 0.9) 0, transparent 100%),
+    radial-gradient(circle 1.7px at 84% 42%, rgba(255, 255, 255, 0.96) 0, transparent 100%);
+  opacity: 0.5;
 }
 
 .sk-codex-slider-stars[data-active="true"]::after {
   background-image:
-    radial-gradient(circle 1.1px at 22% 58%, rgba(224, 242, 254, 0.88) 0, transparent 100%),
-    radial-gradient(circle 1.3px at 43% 40%, rgba(255, 255, 255, 0.9) 0, transparent 100%),
-    radial-gradient(circle 1px at 64% 72%, rgba(233, 213, 255, 0.9) 0, transparent 100%),
-    radial-gradient(circle 1.3px at 81% 28%, rgba(255, 255, 255, 0.92) 0, transparent 100%),
-    radial-gradient(circle 1px at 94% 62%, rgba(224, 242, 254, 0.85) 0, transparent 100%);
-  animation: sk-codex-twinkle-b 3.1s ease-in-out infinite;
+    radial-gradient(circle 1.1px at 14% 58%, rgba(255, 255, 255, 0.88) 0, transparent 100%),
+    radial-gradient(circle 1.5px at 35% 48%, rgba(224, 242, 254, 0.92) 0, transparent 100%),
+    radial-gradient(circle 1.1px at 49% 24%, rgba(255, 255, 255, 0.9) 0, transparent 100%),
+    radial-gradient(circle 1.6px at 64% 58%, rgba(255, 255, 255, 0.94) 0, transparent 100%),
+    radial-gradient(circle 1.2px at 78% 26%, rgba(233, 213, 255, 0.92) 0, transparent 100%),
+    radial-gradient(circle 1.4px at 89% 64%, rgba(255, 255, 255, 0.9) 0, transparent 100%);
+  opacity: 0.46;
+}
+
+/* Opt-in continuous compositor motion only when user has no reduced-motion preference */
+@media (prefers-reduced-motion: no-preference) {
+  .sk-codex-slider-stars[data-active="true"]::before {
+    animation: sk-codex-twinkle-a 2.2s ease-in-out infinite;
+  }
+  .sk-codex-slider-stars[data-active="true"]::after {
+    animation: sk-codex-twinkle-b 2.9s ease-in-out infinite;
+  }
+  .sk-codex-nebula-veil[data-active="true"] {
+    animation: sk-codex-nebula-drift 4.2s ease-in-out infinite;
+  }
+  .sk-codex-star-dot {
+    animation: sk-codex-star-left-flow var(--sk-p-dur, 1.4s) linear var(--sk-p-delay, 0s) infinite;
+  }
+  .sk-codex-detent-ripple {
+    animation: sk-codex-detent-ping 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .sk-codex-knob-core[data-snapping="true"] {
+    animation: sk-codex-knob-snap 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk-codex-slider-stars[data-active="true"]::before,
-  .sk-codex-slider-stars[data-active="true"]::after {
-    animation: none !important;
-    opacity: 0.45;
+  .sk-codex-slider-shell,
+  .sk-codex-slider-fill,
+  .sk-codex-slider-knob-rail,
+  .sk-codex-knob-core {
+    transition: none !important;
+  }
+  .sk-codex-star-dot {
+    display: none;
   }
 }
 

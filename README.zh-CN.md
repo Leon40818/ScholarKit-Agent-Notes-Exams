@@ -13,7 +13,7 @@
 ![React 19](https://img.shields.io/badge/React-19-149eca)
 ![Vite 8](https://img.shields.io/badge/Vite-8-646cff)
 ![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178c6)
-![单测通过](https://img.shields.io/badge/单元测试-248_全部通过-10b981)
+![单测通过](https://img.shields.io/badge/单元测试-252_全部通过-10b981)
 ![主题与ACV](https://img.shields.io/badge/主题工坊-22_套_ACV_自适应-6366f1)
 ![UI治理](https://img.shields.io/badge/UI_治理-C1--C13_%C2%B7_21_条门禁-0ea5e9)
 
@@ -390,7 +390,7 @@ pnpm run dev
 pnpm run dev:storybook
 
 # 5. 运行全量发布门禁（check、compile、typecheck、21 条 UI 治理与功能字典审计、
-#    248 项单测，以及 Studio + Portable + Demo + Storybook 全量构建）
+#    252 项单测，以及 Studio + Portable + Demo + Storybook 全量构建）
 pnpm run verify:release
 ```
 
@@ -456,7 +456,7 @@ $env:SCHOLARKIT_ROOT = "C:\path\to\ScholarKit-Agent-Notes-Exams"
 ```text
 ScholarKit-Agent-Notes-Exams/
 ├── .github/workflows/
-│   ├── ci.yml                     # CI verify：check、typecheck、21 条 UI 治理、248 项 TS 单测、构建与 Python 技能单测
+│   ├── ci.yml                     # CI verify：check、typecheck、21 条 UI 治理、252 项 TS 单测、构建与 Python 技能单测
 │   └── pages.yml                  # GitHub Pages 自动部署（完整工作台 + /demo.html + /portable.html + /storybook/）
 ├── courses/
 │   ├── ml-transformer-demo/       # AI301 4 周旗舰示范课（24 知识点）+ 矢量图 + 2 套高样本模拟卷（48 题）
@@ -480,7 +480,7 @@ ScholarKit-Agent-Notes-Exams/
 │   ├── entries/                   # studio-main.tsx、portable-main.tsx、analytics-demo-main.tsx、storybook-main.tsx
 │   ├── storybook/                 # 原生 Vite 8 组件与 9 大页面并排对齐 Storybook 工作室
 │   └── lib/                       # 熟练度、22 套 ACV 主题、最小路径补丁引擎、规则路由诊断、学时计时与 i18n
-├── tests/                         # 36 套测试文件（248 项全绿，覆盖 v2.0–v4.8.10）
+├── tests/                         # 37 套测试文件（252 项全绿，覆盖 v2.0–v4.8.11）
 ├── NOTICE.md                      # MIT 开源许可声明与净室设计灵感致谢
 └── skills/                        # 跨平台 lecture-notes-making 与 course-exam-making 技能包
 ```

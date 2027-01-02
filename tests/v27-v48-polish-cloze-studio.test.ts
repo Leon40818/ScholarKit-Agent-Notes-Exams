@@ -1574,10 +1574,9 @@ test('V27-G4: 4-way smart positioning, stale-pointerX denoising, bilingual rect 
 
 test('V27-G5: EffortVisualSlider 30px/25px + 44px hit-area, VerticalFeedStage 56px single-axis rail & Gallery v1.6', () => {
   const sliderSrc = readRepoFile('src/components/ui/effort-visual-slider.tsx');
-  // Concentric geometry invariants: 22 + 2*4 = 30px standard; 19 + 2*3 = 25px compact
+  // Flush concentric geometry invariants: knob diameter === track height (30px standard / 25px compact, zero top/bottom gap)
   assert.ok(sliderSrc.includes("compact ? 'h-[25px]' : 'h-[30px]'"));
-  assert.ok(sliderSrc.includes('compact ? 19 : 22'));
-  assert.ok(sliderSrc.includes('compact ? 3 : 4'));
+  assert.ok(sliderSrc.includes('compact ? 25 : 30'));
   assert.ok(sliderSrc.includes('py-2 -my-2') && sliderSrc.includes('min-h-[44px]'));
   assert.equal(sliderSrc.includes('resolveInfinityToggleTarget'), false);
 
