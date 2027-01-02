@@ -32,20 +32,6 @@
           "evidence": "src/components/study/KnowledgeCard.tsx ResizeObserver >2-row collapse; 197/197 pass, 0 errors"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:23:21Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 1"
-        },
-        {
-          "at": "2026-12-31T23:28:01Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 1 H1 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 1 H1 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -72,20 +58,6 @@
           "text": "零 Emoji 与零 data: URI",
           "done": true,
           "evidence": "src/lib/text-decorations.ts removed 💬 emoji, zero data: URI; 197/197 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2026-12-31T23:23:21Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 1"
-        },
-        {
-          "at": "2026-12-31T23:28:02Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 1 H2 verified: tsc 0 errors, 197/197 tests passed"
         }
       ],
       "evidence": "Wave 1 H2 verified: tsc 0 errors, 197/197 tests passed",
@@ -122,20 +94,6 @@
           "evidence": "src/components/shell/AppShell.tsx nav-errors includes weak concepts & visibleActiveClozeCount lang-scoped; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:23:21Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 1"
-        },
-        {
-          "at": "2026-12-31T23:28:02Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 1 H3 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 1 H3 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -162,20 +120,6 @@
           "text": "全站 4 处重复 Palette 入口清零",
           "done": true,
           "evidence": "Removed 4 duplicate Palette buttons in ConceptAnnotationsPanel/ExportCenterDialog/FlagPickerPopover/ClozeStudioModal; 197/197 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2026-12-31T23:23:21Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 1"
-        },
-        {
-          "at": "2026-12-31T23:28:03Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 1 H4 verified: tsc 0 errors, 197/197 tests passed"
         }
       ],
       "evidence": "Wave 1 H4 verified: tsc 0 errors, 197/197 tests passed",
@@ -215,20 +159,6 @@
           "evidence": "src/components/study/RichHtml.tsx direct click toggles data-revealed/data-local-masked in both modes; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:27:24Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 2"
-        },
-        {
-          "at": "2026-12-31T23:34:53Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 2 H5 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 2 H5 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -264,20 +194,6 @@
           "text": "修复工坊与全站弹窗右上角 x 重叠并移除顶部默认挖空勾选",
           "done": true,
           "evidence": "Fixed sm:pl-5 sm:pr-12 header overlap, ExamWorkbench/MediaInspector titles & removed top system-cloze checkbox panel; 197/197 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2026-12-31T23:27:24Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 2"
-        },
-        {
-          "at": "2026-12-31T23:34:54Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 2 H6 verified: tsc 0 errors, 197/197 tests passed"
         }
       ],
       "evidence": "Wave 2 H6 verified: tsc 0 errors, 197/197 tests passed",
@@ -316,20 +232,6 @@
           "evidence": "src/components/retention/FlashcardSession.tsx resumeAll skips suppressed default cloze cards; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:27:25Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 2"
-        },
-        {
-          "at": "2026-12-31T23:34:54Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 2 H7 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 2 H7 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -366,20 +268,6 @@
           "evidence": "KnowledgeCard/ExamWorkbench/AnalyticsDashboard/AnalyticsDemoApp/ErrorNotebook/CommandPalette all open question drawer; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:34:55Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": "开始实施 Wave 3 单题抽屉与历史报告修复"
-        },
-        {
-          "at": "2026-12-31T23:39:45Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 3 H8 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 3 H8 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -414,20 +302,6 @@
           "text": "修复 TopCenterFilterPopover 左栏偏移与错题本双筛选条",
           "done": true,
           "evidence": "TopCenterFilterPopover uses --sk-left-sidebar-offset & ErrorNotebook unified into InlineCollapsibleFilterBar; 197/197 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2026-12-31T23:39:46Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2026-12-31T23:55:42Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 4 H9 verified: tsc 0 errors, 197/197 pass"
         }
       ],
       "evidence": "Wave 4 H9 verified: tsc 0 errors, 197/197 pass",
@@ -475,20 +349,6 @@
           "evidence": "Gallery v1.7, V26-GOV-9, v28 regression (204/204 pass), build:studio/portable/demo all green"
         }
       ],
-      "history": [
-        {
-          "at": "2027-01-01T00:02:02Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T00:13:05Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 6 H10 verified: check 0 warnings, tsc 0 errors, 204/204 tests, studio/portable/demo builds all pass"
-        }
-      ],
       "evidence": "Wave 6 H10 verified: check 0 warnings, tsc 0 errors, 204/204 tests, studio/portable/demo builds all pass",
       "verify_mode": "evidence"
     },
@@ -523,20 +383,6 @@
           "text": "全站 8 处挂载统一 PageInfoButton",
           "done": true,
           "evidence": "Created PageInfoButton and mounted across 8 core views/dialogs; 197/197 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2026-12-31T23:39:46Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2026-12-31T23:55:43Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 4 H11 verified: tsc 0 errors, 197/197 pass"
         }
       ],
       "evidence": "Wave 4 H11 verified: tsc 0 errors, 197/197 pass",
@@ -582,20 +428,6 @@
           "evidence": "Horizontal swipe & J/K/ArrowLeft/ArrowRight with 5-step rating-clearing backtrack & configurable quickNextRating; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:39:46Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2026-12-31T23:55:43Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 4 H12 verified: tsc 0 errors, 197/197 pass"
-        }
-      ],
       "evidence": "Wave 4 H12 verified: tsc 0 errors, 197/197 pass",
       "verify_mode": "evidence"
     },
@@ -634,20 +466,6 @@
           "evidence": "CollectionsView fixed-width cloze toggle + banner, ExportCenterDialog FilterSection, ExamWorkbench SegmentedControl; 197/197 pass"
         }
       ],
-      "history": [
-        {
-          "at": "2026-12-31T23:55:44Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T00:02:02Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 5 H13 verified: tsc 0 errors, 197/197 tests passed"
-        }
-      ],
       "evidence": "Wave 5 H13 verified: tsc 0 errors, 197/197 tests passed",
       "verify_mode": "evidence"
     },
@@ -676,20 +494,6 @@
           "text": "清零残余 15+ 处野生手写滑块与弹窗嵌套圆角套盒并统一跨页按钮/位置规范",
           "done": true,
           "evidence": "Converged 11 wild sliders to SegmentedControl, extracted MasteryRatingStrip, removed AppearanceDialog nested boxes; 204/204 pass"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T00:13:05Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T00:18:39Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 7 G1 verified: tsc 0 errors, 204/204 tests pass"
         }
       ],
       "evidence": "Wave 7 G1 verified: tsc 0 errors, 204/204 tests pass",
@@ -723,15 +527,7 @@
         }
       ],
       "evidence": "Wave 7 G2 verified: tsc 0 errors, build:storybook pass, 204/204 tests pass",
-      "verify_mode": "evidence",
-      "history": [
-        {
-          "at": "2027-01-01T00:18:40Z",
-          "from": "pending",
-          "to": "done",
-          "note": "Wave 7 G2 verified: tsc 0 errors, build:storybook pass, 204/204 tests pass"
-        }
-      ]
+      "verify_mode": "evidence"
     },
     {
       "id": "G3",
@@ -758,20 +554,6 @@
           "text": "正反向全量孤儿审计清零（含 learningStepsMinutes、onOpenDeckSettings 等）",
           "done": true,
           "evidence": "audit-feature-ui-map.ts passed with 0 violations across 10 page groups, 52 shortcuts, 10 FSRS settings, 71 CSS classes"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T00:18:40Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T00:24:46Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 8 G3 verified: audit-feature-ui-map.ts rc=0 (10 pages, 39/39 entries, 52/52 shortcuts, 10/10 FSRS settings, 71 sk-* classes, 0 violatio"
         }
       ],
       "evidence": "Wave 8 G3 verified: audit-feature-ui-map.ts rc=0 (10 pages, 39/39 entries, 52/52 shortcuts, 10/10 FSRS settings, 71 sk-* classes, 0 violations)",
@@ -808,20 +590,6 @@
           "text": "嵌入 .github/workflows/ci.yml 并通过 verify:release 全绿验收",
           "done": true,
           "evidence": ".github/workflows/ci.yml YAML valid & pnpm run verify:release rc=0 (check, compile, typecheck, governance, 205/205 tests, studio/portable/demo/storybook)"
-        }
-      ],
-      "history": [
-        {
-          "at": "2027-01-01T00:21:39Z",
-          "from": "pending",
-          "to": "in_progress",
-          "note": ""
-        },
-        {
-          "at": "2027-01-01T00:25:40Z",
-          "from": "in_progress",
-          "to": "done",
-          "note": "Wave 9 G4 verified: pnpm run verify:release rc=0, 205/205 tests passed, 0 violations"
         }
       ],
       "evidence": "Wave 9 G4 verified: pnpm run verify:release rc=0, 205/205 tests passed, 0 violations",

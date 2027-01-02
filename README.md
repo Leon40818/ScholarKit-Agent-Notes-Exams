@@ -361,9 +361,9 @@ Built on Kimball-additive atomic telemetry, **anti-idle active study time tracki
 
 | Directory | Code &amp; Title | Type | Scale &amp; Highlights |
 | :--- | :--- | :--- | :--- |
-| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer Architecture &amp; LLM Inference Systems* | `course` (Flagship) | **4 weeks · 24 atomic concepts · 2 high-sample mock exams (32 Qs + 16 Qs = 48 Qs, all 8 types, explicit `1–10` difficulty &amp; taxonomy).** Powers the live demo &amp; screenshots; spans Attention, RoPE/YaRN/Ring Attention, Prefill/Decode rooflines, KV-Cache, GQA, FlashAttention, PagedAttention, Continuous Batching, Speculative Decoding, FP8 Quantization, MoE All-to-All, BF16/ZeRO Stage 1–3, and RLHF/DPO. |
-| [`courses/database-systems`](courses/database-systems/course.yaml) | **`COMP3021`** · *Database Systems: Transactions &amp; Concurrency* | `course` | **2 weeks · 8 concepts · 5 terms · 1 mock exam (9 Qs, all 8 types).** Covers ACID, Steal/No-Force, WAL recovery timelines, conflict serializability, Strict 2PL &amp; MVCC. |
-| [`courses/llm-serving-adr`](courses/llm-serving-adr/course.yaml) | **`ADR-OPS`** · *LLM Serving Architecture Decisions &amp; Postmortems* | `adr` (Non-Course) | **1 module · 3 ADR/postmortem cards.** Demonstrates adaptive exam-free chrome, `::::adr`, `::::postmortem`, and automatic `Superseded by` warnings via `supersedes` edges. |
+| [`courses/ml-transformer-demo`](courses/ml-transformer-demo/course.yaml) | **`AI301`** · *Transformer Architecture &amp; LLM Inference Systems* | `course` (Flagship) | **4 weeks · 24 atomic concepts · 2 high-sample mock exams (32 Qs + 16 Qs = 48 Qs, all 8 types, explicit `1–10` difficulty &amp; taxonomy).** Modules: [01](courses/ml-transformer-demo/modules/01-attention-transformer.md), [02](courses/ml-transformer-demo/modules/02-llm-inference-kvcache.md), [03](courses/ml-transformer-demo/modules/03-speculative-quantization-serving.md), [04](courses/ml-transformer-demo/modules/04-training-alignment-and-long-context.md). |
+| [`courses/database-systems`](courses/database-systems/course.yaml) | **`COMP3021`** · *Database Systems: Transactions &amp; Concurrency* | `course` | **2 weeks · 8 concepts · 5 terms · 1 mock exam (9 Qs, all 8 types).** Modules: [01](courses/database-systems/modules/01-transactions-acid.md), [02](courses/database-systems/modules/02-concurrency-isolation.md). |
+| [`courses/llm-serving-adr`](courses/llm-serving-adr/course.yaml) | **`ADR-OPS`** · *LLM Serving Architecture Decisions &amp; Postmortems* | `adr` (Non-Course) | **1 module · 3 ADR/postmortem cards** ([01](courses/llm-serving-adr/modules/01-kv-pool-adrs-and-postmortems.md)). Demonstrates adaptive exam-free chrome, `::::adr`, `::::postmortem`, and automatic `Superseded by` warnings via `supersedes` edges. |
 
 ---
 
@@ -484,6 +484,19 @@ ScholarKit-Agent-Notes-Exams/
 ├── NOTICE.md                      # MIT license declaration & clean-room design inspiration attribution
 └── skills/                        # Portable lecture-notes-making & course-exam-making agent skills
 ```
+
+---
+
+## Task-Based Document Routing
+
+| Task Condition | Target | Purpose | Stopping Criterion |
+| :--- | :--- | :--- | :--- |
+| Read Simplified Chinese project overview &amp; visual showcase | [README.zh-CN.md](README.zh-CN.md) | Full Chinese capability overview, showcase captions &amp; skill setup | Stop once capabilities and setup commands are clear |
+| Author course modules, exam banks, or single-slice offline HTML | [docs/authoring-guide.md](docs/authoring-guide.md) | Schema v1.0 Markdown directives, Exam YAML fields &amp; targeted export CLI | Stop once directive syntax and build commands are verified |
+| Run pre-change checks, primitive selection &amp; CI release gates | [docs/development-acceptance-handbook.md](docs/development-acceptance-handbook.md) | Pre-change 4-check protocol, primitive decision tree &amp; `verify:release` | Stop once required shared primitives and CI checks are clear |
+| Audit UI primitives, Contracts `C1–C13` &amp; visual/cognitive rules | [docs/component-gallery-and-business-dictionary.md](docs/component-gallery-and-business-dictionary.md) / [docs/visual-design-psychology-guidelines.md](docs/visual-design-psychology-guidelines.md) | Contracts `C1–C13`, shared primitive catalog &amp; 11-chapter `V1–V17` visual UX rules | Stop once layout, color, modal, and visual anchor rules are confirmed |
+| Verify bidirectional Feature ↔ UI map &amp; zero-orphan reports | [docs/feature-ui-dictionary.md](docs/feature-ui-dictionary.md) | Atomic page/control map ([feature-ui-registry.json](docs/architecture/feature-ui-registry.json), [ui-consistency-audit.md](docs/architecture/ui-consistency-audit.md), [feature-ui-orphan-report.md](docs/architecture/feature-ui-orphan-report.md)) | Stop once affected entries and `data-testid` bindings are verified |
+| Invoke or maintain `lecture-notes-making` &amp; `course-exam-making` skills | [skills/lecture-notes-making/SKILL.md](skills/lecture-notes-making/SKILL.md) / [skills/course-exam-making/SKILL.md](skills/course-exam-making/SKILL.md) | Skill workflows, exam specs ([format.md](skills/course-exam-making/references/format.md), [quality.md](skills/course-exam-making/references/quality.md)) &amp; test guides ([notes validation](skills/lecture-notes-making/tests/validation.md), [exam validation](skills/course-exam-making/tests/validation.md)) | Stop once CLI options, 3-layer audit rules, and unit test commands are clear |
 
 ---
 

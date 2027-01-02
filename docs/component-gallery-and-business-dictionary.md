@@ -1,6 +1,6 @@
 # ScholarKit 统一组件展廊、交互契约与功能业务字典（v2.9 · 视觉大纲 v1.3 固定宽左视觉锚点与形态/长度聚类 / 闪卡 `[等级锚点] [掌握态] [4色题型]` / 学习者优先权重瀑布流 / 纵横方圆极简操作轨 / 固定记忆图谱 HUD / 11 处页签级 Info 与热力图无阻断滚轮链）
 
-> **定位与用途**：本文档是 ScholarKit 系统的**统一组件目录、全局红线契约与业务联动地图**。今后凡新增、调整或重构任何功能模块，均须先对照「Part A 宪章 (`C1–C13`)」校验体验、单一入口与安全红线，再按「Part B 组件展廊」复用公共原语，并在 [原生交互式 Storybook](storybook.html)（`pnpm run dev:storybook`）并排核验新旧页面对齐，随后同步更新 [原子级双向功能字典](feature-ui-dictionary.md) 与 [feature-ui-registry.json](architecture/feature-ui-registry.json) 并通过 [阶段开发验收手册](development-acceptance-handbook.md) 全部 CI 门禁与 [视觉传达、信息可视化与认知心理学设计大纲](visual-design-psychology-guidelines.md) 17 项后置美学审视门禁（V1–V17）。
+> **定位与用途**：本文档是 ScholarKit 系统的**统一组件目录、全局红线契约与业务联动地图**。今后凡新增、调整或重构任何功能模块，均须先对照「Part A 宪章 (`C1–C13`)」校验体验、单一入口与安全红线，再按「Part B 组件展廊」复用公共原语，并在 [原生交互式 Storybook](../storybook.html)（`pnpm run dev:storybook`）并排核验新旧页面对齐，随后同步更新 [原子级双向功能字典](feature-ui-dictionary.md) 与 [feature-ui-registry.json](architecture/feature-ui-registry.json) 并通过 [阶段开发验收手册](development-acceptance-handbook.md) 全部 CI 门禁与 [视觉传达、信息可视化与认知心理学设计大纲](visual-design-psychology-guidelines.md) 17 项后置美学审视门禁（V1–V17）。
 > *本文件更新至 **v2.9**：将 [视觉传达与认知心理学设计大纲](visual-design-psychology-guidelines.md) 深化至 **v1.3**（新增第 10.4 节「固定宽度左缘视觉锚点与形态/长度聚类原则」及后置门禁 **V17**），在严守语义聚类前提下将闪卡目录网格、瀑布流速览、沉浸卡片与详情窗统一校准为 **`[固定宽单字等级锚点 S–D] → [L1/L2 掌握态宽胶囊] → [L3 4 色低饱和题型宽胶囊]`**，彻底消除“长-短-长”节律断裂与垂直扫视锯齿抖动，完整保留 v2.8–v1.4 变更历史。*
 
 ---
